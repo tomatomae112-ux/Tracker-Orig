@@ -1,0 +1,6 @@
+{
+  "name": "Cadence — Focus Timer & Calendar Tracker",
+  "description": "A clean task timer that automatically logs finished focus sessions to your chosen Google Calendar with offline local history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
