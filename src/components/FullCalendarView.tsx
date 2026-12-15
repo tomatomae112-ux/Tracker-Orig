@@ -389,15 +389,15 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 max-w-full">
             {/* Day / Week / Month / Year Switcher */}
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#111318] rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#111318] rounded-lg max-w-full overflow-x-auto">
               {(['day', 'week', 'month', 'year'] as CalendarViewMode[]).map((mode) => (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => onChangeViewMode(mode)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 ${
                     viewMode === mode
                       ? 'bg-white dark:bg-[#242936] text-slate-900 dark:text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -832,9 +832,10 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             {WEEKDAYS.map((day) => (
               <div
                 key={day}
-                className="px-3 py-2.5 text-xs font-medium text-slate-500 dark:text-slate-400 text-center border-r last:border-r-0 border-slate-200/80 dark:border-white/[0.07]"
+                className="px-1 sm:px-3 py-2 sm:py-2.5 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 text-center border-r last:border-r-0 border-slate-200/80 dark:border-white/[0.07]"
               >
-                {day}
+                <span className="sm:hidden">{day.charAt(0)}</span>
+                <span className="hidden sm:inline">{day}</span>
               </div>
             ))}
           </div>
@@ -860,7 +861,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                   }}
                   onDragLeave={() => setDragTargetKey(null)}
                   onDrop={(e) => handleDropOnDayOrHour(e, ymd)}
-                  className={`min-h-[112px] p-2 border-b border-r border-slate-200/80 dark:border-white/[0.06] flex flex-col gap-1 transition-colors ${
+                  className={`min-h-[72px] sm:min-h-[112px] p-1 sm:p-2 border-b border-r border-slate-200/80 dark:border-white/[0.06] flex flex-col gap-1 transition-colors ${
                     isDropDay
                       ? 'bg-blue-500/15 ring-1 ring-inset ring-blue-500'
                       : inCurrentMonth
@@ -875,7 +876,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                         onChangeAnchorDate(d);
                         onChangeViewMode('day');
                       }}
-                      className={`w-6 h-6 rounded-full text-xs font-semibold tabular-nums flex items-center justify-center transition-colors ${
+                      className={`w-6 h-6 rounded-full text-[11px] sm:text-xs font-semibold tabular-nums flex items-center justify-center transition-colors ${
                         isToday
                           ? 'bg-blue-600 text-white'
                           : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
@@ -890,13 +891,50 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                         onCreateFromSlot(makeManilaDate(dp.year, dp.month, dp.day, 9, 0, 0));
                       }}
                       aria-label={`Add event on ${ymd}`}
-                      className="p-1 rounded text-slate-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-500/15"
+                      className="hidden sm:inline-flex p-1 rounded text-slate-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-500/15"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  <div className="space-y-1 overflow-hidden">
+                  {/* Mobile compact indicators (tap opens Day view) */}
+                  {totalCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeAnchorDate(d);
+                        onChangeViewMode('day');
+                      }}
+                      className="sm:hidden flex flex-wrap items-center gap-1 pt-0.5 text-left"
+                      aria-label={`${totalCount} items on ${ymd}`}
+                    >
+                      {dayEvents.slice(0, 3).map((ev) => (
+                        <span
+                          key={`m-dot-${ev.id}`}
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ev.calendarColor || '#6366f1' }}
+                        />
+                      ))}
+                      {dayTasks.slice(0, 2).map(({ task }) => (
+                        <span
+                          key={`mt-dot-${task.id}`}
+                          className="w-1.5 h-1.5 rounded-sm bg-blue-500 shrink-0"
+                        />
+                      ))}
+                      {dayHabits.slice(0, 2).map((h) => (
+                        <span
+                          key={`mh-dot-${h.id}`}
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: getHabitColorHex(h.accent) }}
+                        />
+                      ))}
+                      <span className="text-[9px] font-mono tabular-nums text-slate-400 dark:text-slate-500 leading-none">
+                        {totalCount}
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="hidden sm:block space-y-1 overflow-hidden">
                     {dayEvents.slice(0, 2).map((ev) => {
                       const color = ev.calendarColor || '#6366f1';
                       return (

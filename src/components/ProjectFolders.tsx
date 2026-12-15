@@ -1502,27 +1502,27 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
       className="@container bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.07] rounded-xl overflow-hidden"
     >
       {/* Workspace Header + Instant View Switcher */}
-      <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+      <div className="px-3.5 sm:px-5 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
             {filterTitle}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
             {isGoogleConnected
               ? lastSyncedAt
                 ? `Synced with Google Tasks · ${lastSyncedAt}`
                 : 'Synced with Google Tasks'
-              : 'Local workspace'}
+              : 'Local workspace (offline-ready)'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
           {/* View Mode Switcher: List | Matrix | Kanban | Timeline */}
           {activeFilter.type !== 'trash' && (
             <div
               role="tablist"
               aria-label="Task view mode"
-              className="flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#111318] border border-slate-200/80 dark:border-white/[0.07]"
+              className="flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#111318] border border-slate-200/80 dark:border-white/[0.07] max-w-full overflow-x-auto"
             >
               {(
                 [
@@ -1541,14 +1541,14 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
                     role="tab"
                     aria-selected={active}
                     onClick={() => onChangeTaskViewMode(v.id)}
-                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">{v.label}</span>
+                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{v.label}</span>
                   </button>
                 );
               })}
@@ -1688,7 +1688,7 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
       {folders.length > 0 && activeFilter.type !== 'trash' && (
         <form
           onSubmit={handleQuickAddTask}
-          className="px-5 py-4 border-b border-slate-200/80 dark:border-white/[0.07] space-y-2.5"
+          className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200/80 dark:border-white/[0.07] space-y-2.5"
         >
           <div className="flex items-center gap-2.5">
             <input
@@ -1926,9 +1926,9 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
               {trashedTasks.map((t) => (
                 <li
                   key={t.id}
-                  className="min-h-[48px] px-5 py-3 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-[#13161D]"
+                  className="min-h-[48px] px-3.5 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/50 dark:bg-[#13161D]"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm text-slate-700 dark:text-slate-200 truncate">
                       {t.title}
                     </p>

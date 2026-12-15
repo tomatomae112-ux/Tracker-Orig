@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  CalendarClock,
   CalendarDays,
   CalendarRange,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Columns3,
   Eye,
   EyeOff,
   FileText,
@@ -14,6 +16,7 @@ import {
   FolderKanban,
   FolderOpen,
   Grid2X2,
+  Grid3X3,
   GripVertical,
   Hash,
   Hourglass,
@@ -52,9 +55,11 @@ interface SidebarProps {
   calendars: GoogleCalendarItem[];
   hiddenCalendarIds: Record<string, boolean>;
   activeFilter: SidebarFilter;
+  habitSubView?: 'all' | 'board' | 'matrix';
   onCloseDesktop: () => void;
   onCloseMobile: () => void;
   onSelectTab: (tab: AppTab) => void;
+  onOpenHabitsSubView?: (view: 'all' | 'board' | 'matrix') => void;
   onOpenCalendarMode: (mode: CalendarViewMode) => void;
   onSelectFilter: (filter: SidebarFilter, viewOverride?: TaskWorkspaceView) => void;
   onToggleCalendarVisibility: (calendarId: string) => void;
@@ -103,9 +108,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   calendars,
   hiddenCalendarIds,
   activeFilter,
+  habitSubView = 'all',
   onCloseDesktop,
   onCloseMobile,
   onSelectTab,
+  onOpenHabitsSubView,
   onOpenCalendarMode,
   onSelectFilter,
   onToggleCalendarVisibility,
@@ -829,6 +836,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => {
+            const targetFilter =
+              activeFilter.type === 'trash' || activeFilter.type === 'completed'
+                ? { type: 'all' as const }
+                : activeFilter;
+            onSelectFilter(targetFilter, 'kanban');
+            if (isMobileDrawer) onCloseMobile();
+          }}
+          className={navItemClass(activeTab === 'tasks' && taskViewMode === 'kanban')}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Columns3 className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">Kanban Board</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            const targetFilter =
+              activeFilter.type === 'trash' || activeFilter.type === 'completed'
+                ? { type: 'all' as const }
+                : activeFilter;
+            onSelectFilter(targetFilter, 'timeline');
+            if (isMobileDrawer) onCloseMobile();
+          }}
+          className={navItemClass(activeTab === 'tasks' && taskViewMode === 'timeline')}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <CalendarClock className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">Task Timeline</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenHabitsSubView) {
+              onOpenHabitsSubView('matrix');
+            } else {
+              onSelectTab('habits');
+            }
+            if (isMobileDrawer) onCloseMobile();
+          }}
+          className={navItemClass(activeTab === 'habits' && habitSubView === 'matrix')}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Grid3X3 className="w-4 h-4 text-teal-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">Habit Matrix</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             onSelectTab('timer');
             if (isMobileDrawer) onCloseMobile();
           }}
@@ -843,10 +904,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => {
-            onSelectTab('habits');
+            if (onOpenHabitsSubView) {
+              onOpenHabitsSubView('all');
+            } else {
+              onSelectTab('habits');
+            }
             if (isMobileDrawer) onCloseMobile();
           }}
-          className={navItemClass(activeTab === 'habits')}
+          className={navItemClass(activeTab === 'habits' && habitSubView !== 'matrix')}
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Flame className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />

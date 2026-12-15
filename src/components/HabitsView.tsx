@@ -83,6 +83,8 @@ interface HabitsViewProps {
   onDeleteHabit: (habitId: string) => void;
   onSyncPendingHabits: () => void;
   onOpenSettings: () => void;
+  subView?: 'all' | 'board' | 'matrix';
+  onChangeSubView?: (view: 'all' | 'board' | 'matrix') => void;
 }
 
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -202,11 +204,18 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
   onDeleteHabit,
   onSyncPendingHabits,
   onOpenSettings,
+  subView,
+  onChangeSubView,
 }) => {
   const todayYmd = getLocalTodayYmd();
   const todayParts = getManilaParts(new Date());
 
-  const [habitSubView, setHabitSubView] = useState<'all' | 'board' | 'matrix'>('all');
+  const [internalSubView, setInternalSubView] = useState<'all' | 'board' | 'matrix'>('all');
+  const habitSubView = subView ?? internalSubView;
+  const setHabitSubView = (view: 'all' | 'board' | 'matrix') => {
+    setInternalSubView(view);
+    onChangeSubView?.(view);
+  };
   const [boardYmd, setBoardYmd] = useState<string>(todayYmd);
 
   // Create / Edit Habit Form State
@@ -716,7 +725,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
         <div
           role="tablist"
           aria-label="Habits view mode"
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.08]"
+          className="inline-flex max-w-full overflow-x-auto items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.08]"
         >
           {(
             [
@@ -731,7 +740,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               role="tab"
               aria-selected={habitSubView === tab.id}
               onClick={() => setHabitSubView(tab.id)}
-              className={`min-h-[34px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 habitSubView === tab.id
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1289,7 +1298,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 Icon ({HABIT_ICONS.find((i) => i.id === formIcon)?.label || 'Sparkles'})
               </p>
-              <div className="grid grid-cols-10 gap-1.5">
+              <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
                 {HABIT_ICONS.map((iconOpt) => {
                   const IconComp = iconOpt.component;
                   const active = formIcon === iconOpt.id;

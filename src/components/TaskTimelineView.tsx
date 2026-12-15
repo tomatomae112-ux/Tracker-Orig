@@ -219,13 +219,13 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
                           JSON.stringify({ id: task.id, listId: task.listId }),
                         );
                       }}
-                      className={`min-h-[48px] px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing transition-colors ${
+                      className={`min-h-[48px] px-3 sm:px-3.5 py-2.5 rounded-lg border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 cursor-grab active:cursor-grabbing transition-colors ${
                         isSelected
                           ? 'border-blue-500/50 bg-blue-500/10'
                           : 'border-slate-200/80 dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#13161D] hover:border-slate-300 dark:hover:border-white/[0.12]'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-[180px]">
                         <button
                           type="button"
                           onClick={() => onToggleComplete(task)}
@@ -249,14 +249,36 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onRescheduleTask(task, todayYmd)}
-                          className="min-h-[30px] px-2 py-1 rounded-md text-[11px] text-slate-500 dark:text-slate-400 hover:text-blue-500 hover:bg-blue-500/10"
+                      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+                        <select
+                          aria-label={`Reschedule ${task.title}`}
+                          value={
+                            sec.key === 'today' || sec.key === 'overdue'
+                              ? 'today'
+                              : sec.key === 'tomorrow'
+                                ? 'tomorrow'
+                                : sec.key === 'next7'
+                                  ? 'next7'
+                                  : sec.key === 'later'
+                                    ? 'later'
+                                    : 'nodate'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'today') onRescheduleTask(task, todayYmd);
+                            else if (val === 'tomorrow') onRescheduleTask(task, tomorrowYmd);
+                            else if (val === 'next7') onRescheduleTask(task, getLocalOffsetYmd(3));
+                            else if (val === 'later') onRescheduleTask(task, getLocalOffsetYmd(14));
+                            else onRescheduleTask(task, undefined);
+                          }}
+                          className="min-h-[30px] px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#171A21] text-[11px] text-slate-600 dark:text-slate-300"
                         >
-                          Today
-                        </button>
+                          <option value="today">Today</option>
+                          <option value="tomorrow">Tomorrow</option>
+                          <option value="next7">This Week</option>
+                          <option value="later">Later</option>
+                          <option value="nodate">Unscheduled</option>
+                        </select>
                         <button
                           type="button"
                           onClick={() =>

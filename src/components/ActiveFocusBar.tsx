@@ -295,9 +295,9 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
       )}
 
       <div className="bg-white/95 dark:bg-[#171A21]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-white/[0.08] shadow-[0_-8px_28px_rgba(0,0,0,0.22)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           {/* Left: Live status, Mode Badge, Task Name */}
-          <div className="flex items-center gap-3 min-w-0 flex-1 basis-[240px]">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 basis-[200px]">
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 isRunning
@@ -310,7 +310,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
             />
 
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span
                   className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border leading-none ${modeBadgeStyle}`}
                 >
@@ -328,12 +328,12 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
           </div>
 
           {/* Center: Mode Switcher + Countdown Custom Duration */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#111318] border border-slate-200/80 dark:border-white/[0.07]">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
+            <div className="flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#111318] border border-slate-200/80 dark:border-white/[0.07] max-w-full overflow-x-auto">
               <button
                 type="button"
                 onClick={() => onChangeMode('pomodoro')}
-                className={`inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[30px] sm:min-h-[32px] px-2.5 sm:px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'pomodoro'
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -345,7 +345,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeMode('countdown')}
-                className={`inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[30px] sm:min-h-[32px] px-2.5 sm:px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'countdown'
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -357,7 +357,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeMode('stopwatch')}
-                className={`inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 min-h-[30px] sm:min-h-[32px] px-2.5 sm:px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'stopwatch'
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -388,22 +388,23 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
           </div>
 
           {/* Right: Live Clock, Pause/Resume, Stop & Log, Minimize, Expand, Close */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={onOpenTimerTab}
               title="Open Focus Timer Studio"
-              className="font-mono tabular-nums text-xl sm:text-2xl font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-400 transition-colors px-2"
+              className="font-mono tabular-nums text-lg sm:text-2xl font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-400 transition-colors px-1.5 sm:px-2"
             >
               {formatHMS(displaySeconds)}
             </button>
 
+            <div className="flex items-center gap-1.5 sm:gap-2">
             {!isRunning ? (
               <button
                 type="button"
                 onClick={onStart}
                 disabled={isSaving}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium whitespace-nowrap transition-colors"
               >
                 <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                 <span>{hasElapsed ? 'Resume' : 'Start'}</span>
@@ -413,7 +414,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
                 type="button"
                 onClick={onPause}
                 disabled={isSaving}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-lg bg-slate-100 dark:bg-[#242936] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] hover:bg-slate-200 dark:hover:bg-[#2C3242] text-xs font-medium whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg bg-slate-100 dark:bg-[#242936] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] hover:bg-slate-200 dark:hover:bg-[#2C3242] text-xs font-medium whitespace-nowrap transition-colors"
               >
                 <Pause className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Pause</span>
@@ -425,7 +426,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
                 type="button"
                 onClick={onStop}
                 disabled={isSaving || elapsedSeconds < 1}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 text-xs font-medium whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 sm:px-4 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 text-xs font-medium whitespace-nowrap transition-colors"
               >
                 <Square className="w-3 h-3 fill-current" aria-hidden="true" />
                 <span>{isSaving ? 'Logging...' : 'Stop & Log'}</span>
@@ -436,7 +437,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
               <button
                 type="button"
                 onClick={onSkipPomodoroPhase}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/[0.08] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.04]"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/[0.08] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.04]"
               >
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Skip</span>
@@ -488,6 +489,7 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
+            </div>
           </div>
         </div>
       </div>

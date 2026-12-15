@@ -3,14 +3,20 @@ import { User } from 'firebase/auth';
 import {
   AlertCircle,
   ArrowRight,
+  BarChart3,
   Calendar as CalendarIcon,
+  CalendarClock,
   Check,
   CheckCircle2,
   CloudOff,
+  Columns3,
   ExternalLink,
   Flame,
   FolderPlus,
+  Grid2X2,
+  Grid3X3,
   Hourglass,
+  LayoutDashboard,
   ListTodo,
   Menu,
   Moon,
@@ -21,6 +27,7 @@ import {
   Settings,
   Square,
   Sun,
+  Timer,
   X,
 } from 'lucide-react';
 import { ActiveFocusBar } from './components/ActiveFocusBar';
@@ -37,12 +44,28 @@ import {
   HabitSyncTimeModal,
   PendingHabitSyncPrompt,
 } from './components/HabitSyncTimeModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProjectFolders } from './components/ProjectFolders';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { HabitCreatePayload, QuickHabitsCard } from './components/QuickHabitsCard';
 import { SessionHistory } from './components/SessionHistory';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { TimerPanel } from './components/TimerPanel';
+import {
+  CadenceWorkspaceSnapshot,
+  LocalFolderStateInfo,
+  connectDocumentsAppFolder,
+  disconnectLocalFolder,
+  downloadWorkspaceBackup,
+  getSavedLocalFolderState,
+  isDirectoryPickerSupported,
+  loadOfflineWorkspaceSnapshot,
+  parseWorkspaceBackupFile,
+  restoreSnapshotFromLocalFolder,
+  saveOfflineWorkspaceSnapshot,
+  syncSnapshotToLocalFolder,
+} from './services/localFolderStorage';
 import {
   clearAccessToken,
   getAccessToken,
@@ -133,6 +156,10 @@ const STORAGE_KEYS = {
   COUNTDOWN_DURATION: 'cadence.countdownSeconds.v1',
   GOOGLE_TASK_META: 'cadence.googleTaskMeta.v1',
   AUTO_LOG_SESSIONS: 'cadence.autoLogSessions.v1',
+  CACHED_GOOGLE_FOLDERS: 'cadence.cachedGoogleFolders.v1',
+  CACHED_CALENDARS: 'cadence.cachedCalendars.v1',
+  CACHED_CALENDAR_EVENTS: 'cadence.cachedCalendarEvents.v1',
+  GOOGLE_SIGNED_OUT: 'cadence.googleSignedOut.v1',
   INITIALIZED: 'cadence.initialized.v2',
 };
 
@@ -336,10 +363,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter>({ type: 'all' });
   const [taskViewMode, setTaskViewMode] = useState<TaskWorkspaceView>('list');
+  const [habitSubView, setHabitSubView] = useState<'all' | 'board' | 'matrix'>('all');
 
   // Top Header Global Search & + New Menu
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
 
   // Folders -> Projects -> Tasks & Subtasks + Trash
@@ -352,7 +381,9 @@ export default function App() {
   const [localFolders, setLocalFolders] = useState<ProjectFolder[]>(() =>
     loadInitialLocalFolders(),
   );
-  const [googleFolders, setGoogleFolders] = useState<ProjectFolder[]>([]);
+  const [googleFolders, setGoogleFolders] = useState<ProjectFolder[]>(() =>
+    loadJson(STORAGE_KEYS.CACHED_GOOGLE_FOLDERS, []),
+  );
   const [trashedTasks, setTrashedTasks] = useState<ProjectTask[]>(() =>
     loadJson(STORAGE_KEYS.TRASHED_TASKS, []),
   );
@@ -379,7 +410,9 @@ export default function App() {
     useState<PendingHabitSyncPrompt | null>(null);
 
   // Google Calendars & Events
-  const [calendars, setCalendars] = useState<GoogleCalendarItem[]>([]);
+  const [calendars, setCalendars] = useState<GoogleCalendarItem[]>(() =>
+    loadJson(STORAGE_KEYS.CACHED_CALENDARS, []),
+  );
   const [hiddenCalendarIds, setHiddenCalendarIds] = useState<Record<string, boolean>>(() =>
     loadJson(STORAGE_KEYS.HIDDEN_CALENDARS, {}),
   );
@@ -397,7 +430,9 @@ export default function App() {
       return 'none';
     }
   });
-  const [calendarEvents, setCalendarEvents] = useState<UpcomingCalendarEvent[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<UpcomingCalendarEvent[]>(() =>
+    loadJson(STORAGE_KEYS.CACHED_CALENDAR_EVENTS, []),
+  );
   const [calendarViewMode, setCalendarViewMode] = useState<CalendarViewMode>('month');
   const [calendarAnchorDate, setCalendarAnchorDate] = useState<Date>(() => new Date());
   const [isLoadingCalendars, setIsLoadingCalendars] = useState(false);
@@ -471,6 +506,19 @@ export default function App() {
   const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
   const [syncingSessionId, setSyncingSessionId] = useState<string | null>(null);
   const [isSyncingAll, setIsSyncingAll] = useState(false);
+
+  // Dedicated Documents/Cadence folder & IndexedDB offline workspace storage
+  const [localFolderState, setLocalFolderState] = useState<LocalFolderStateInfo>(() => ({
+    isSupported: isDirectoryPickerSupported(),
+    status: isDirectoryPickerSupported() ? 'disconnected' : 'unsupported',
+    folderLabel: null,
+    lastSyncedAt: null,
+  }));
+  const [isLocalFolderBusy, setIsLocalFolderBusy] = useState(false);
+  const [localFolderMessage, setLocalFolderMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -629,6 +677,30 @@ export default function App() {
     }
   }, [countdownTargetSeconds]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.CACHED_GOOGLE_FOLDERS, JSON.stringify(googleFolders));
+    } catch {
+      // ignore
+    }
+  }, [googleFolders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.CACHED_CALENDARS, JSON.stringify(calendars));
+    } catch {
+      // ignore
+    }
+  }, [calendars]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.CACHED_CALENDAR_EVENTS, JSON.stringify(calendarEvents));
+    } catch {
+      // ignore
+    }
+  }, [calendarEvents]);
+
   // Network listeners
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -640,6 +712,135 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  const workspaceSnapshot = useMemo<CadenceWorkspaceSnapshot>(
+    () => ({
+      version: 1,
+      app: 'Cadence',
+      exportedAt: new Date().toISOString(),
+      theme,
+      folderGroups,
+      projectOrder,
+      localFolders,
+      cachedGoogleFolders: googleFolders,
+      trashedTasks,
+      expandedFolderIds,
+      habits,
+      countdowns,
+      sessions,
+      pomodoroSettings,
+      timerMode,
+      countdownTargetSeconds,
+      autoLogSessionsToCalendar,
+      selectedCalendarId,
+      habitsCalendarId,
+      hiddenCalendarIds,
+      googleTaskMeta,
+    }),
+    [
+      theme,
+      folderGroups,
+      projectOrder,
+      localFolders,
+      googleFolders,
+      trashedTasks,
+      expandedFolderIds,
+      habits,
+      countdowns,
+      sessions,
+      pomodoroSettings,
+      timerMode,
+      countdownTargetSeconds,
+      autoLogSessionsToCalendar,
+      selectedCalendarId,
+      habitsCalendarId,
+      hiddenCalendarIds,
+      googleTaskMeta,
+    ],
+  );
+
+  const applyWorkspaceSnapshot = useCallback((snapshot: CadenceWorkspaceSnapshot) => {
+    if (snapshot.theme === 'light' || snapshot.theme === 'dark') {
+      setTheme(snapshot.theme);
+    }
+    if (Array.isArray(snapshot.folderGroups)) setFolderGroups(snapshot.folderGroups);
+    if (Array.isArray(snapshot.projectOrder)) setProjectOrder(snapshot.projectOrder);
+    if (Array.isArray(snapshot.localFolders)) setLocalFolders(snapshot.localFolders);
+    if (Array.isArray(snapshot.cachedGoogleFolders)) setGoogleFolders(snapshot.cachedGoogleFolders);
+    if (Array.isArray(snapshot.trashedTasks)) setTrashedTasks(snapshot.trashedTasks);
+    if (snapshot.expandedFolderIds) setExpandedFolderIds(snapshot.expandedFolderIds);
+    if (Array.isArray(snapshot.habits)) setHabits(snapshot.habits);
+    if (Array.isArray(snapshot.countdowns)) setCountdowns(snapshot.countdowns);
+    if (Array.isArray(snapshot.sessions)) setSessions(snapshot.sessions);
+    if (snapshot.pomodoroSettings) setPomodoroSettings(snapshot.pomodoroSettings);
+    if (
+      snapshot.timerMode === 'pomodoro' ||
+      snapshot.timerMode === 'stopwatch' ||
+      snapshot.timerMode === 'countdown'
+    ) {
+      setTimerMode(snapshot.timerMode);
+    }
+    if (
+      typeof snapshot.countdownTargetSeconds === 'number' &&
+      snapshot.countdownTargetSeconds >= 10
+    ) {
+      setCountdownTargetSeconds(snapshot.countdownTargetSeconds);
+    }
+    if (typeof snapshot.autoLogSessionsToCalendar === 'boolean') {
+      setAutoLogSessionsToCalendar(snapshot.autoLogSessionsToCalendar);
+    }
+    if (typeof snapshot.selectedCalendarId === 'string') {
+      setSelectedCalendarId(snapshot.selectedCalendarId);
+    }
+    if (typeof snapshot.habitsCalendarId === 'string') {
+      setHabitsCalendarId(snapshot.habitsCalendarId);
+    }
+    if (snapshot.hiddenCalendarIds) setHiddenCalendarIds(snapshot.hiddenCalendarIds);
+    if (snapshot.googleTaskMeta) setGoogleTaskMeta(snapshot.googleTaskMeta);
+  }, []);
+
+  // Load saved Documents/Cadence folder handle and hydrate from IndexedDB if needed
+  useEffect(() => {
+    let active = true;
+    getSavedLocalFolderState().then((info) => {
+      if (active) setLocalFolderState(info);
+    });
+
+    (async () => {
+      try {
+        const hasLocalData = Boolean(localStorage.getItem(STORAGE_KEYS.LOCAL_FOLDERS));
+        if (!hasLocalData) {
+          const cached = await loadOfflineWorkspaceSnapshot();
+          if (cached && active) {
+            applyWorkspaceSnapshot(cached);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [applyWorkspaceSnapshot]);
+
+  // Debounced auto-sync to IndexedDB + linked Documents/Cadence folder
+  useEffect(() => {
+    const timer = window.setTimeout(async () => {
+      await saveOfflineWorkspaceSnapshot(workspaceSnapshot);
+      if (localFolderState.status === 'connected') {
+        try {
+          const nextState = await syncSnapshotToLocalFolder(workspaceSnapshot, false);
+          setLocalFolderState(nextState);
+        } catch {
+          // handle silently until explicit manual sync
+        }
+      }
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [workspaceSnapshot, localFolderState.status]);
 
   const updateGoogleTaskMeta = useCallback(
     (taskId: string, patch: Partial<GoogleTaskLocalMeta>) => {
@@ -676,9 +877,13 @@ export default function App() {
       }),
     }));
 
-    const baseList = !hasValidToken
+    const showCachedGoogle = hasValidToken || (!isOnline && mergedGoogle.length > 0);
+    const baseList = !showCachedGoogle
       ? localFolders
-      : [...mergedGoogle, ...localFolders.filter((f) => f.tasks.length > 0)];
+      : [
+          ...mergedGoogle,
+          ...localFolders.filter((f) => f.tasks.length > 0 || f.id !== 'local-default'),
+        ];
 
     if (projectOrder.length === 0) return baseList;
     const rank = new Map(projectOrder.map((id, idx) => [id, idx]));
@@ -690,7 +895,7 @@ export default function App() {
       if (rb !== undefined) return 1;
       return 0;
     });
-  }, [hasValidToken, googleFolders, localFolders, googleTaskMeta, projectOrder]);
+  }, [hasValidToken, isOnline, googleFolders, localFolders, googleTaskMeta, projectOrder]);
 
   const writableCalendars = useMemo(
     () => calendars.filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer'),
@@ -868,10 +1073,15 @@ export default function App() {
     refreshEventsOnly,
   ]);
 
-  // Auth listener
+  // Auth listener (preserves cached Google data during offline reloads)
   useEffect(() => {
     const unsubscribe = initAuth(
       (authedUser, token) => {
+        try {
+          localStorage.removeItem(STORAGE_KEYS.GOOGLE_SIGNED_OUT);
+        } catch {
+          // ignore
+        }
         setUser(authedUser);
         setHasValidToken(true);
         loadCalendarsAndEvents(token);
@@ -880,9 +1090,17 @@ export default function App() {
       (maybeUser) => {
         setUser(maybeUser);
         setHasValidToken(false);
-        setCalendars([]);
-        setGoogleFolders([]);
-        setCalendarEvents([]);
+        let explicitlySignedOut = false;
+        try {
+          explicitlySignedOut = localStorage.getItem(STORAGE_KEYS.GOOGLE_SIGNED_OUT) === 'true';
+        } catch {
+          // ignore
+        }
+        if (explicitlySignedOut || (!maybeUser && navigator.onLine)) {
+          setCalendars([]);
+          setGoogleFolders([]);
+          setCalendarEvents([]);
+        }
       },
     );
     return unsubscribe;
@@ -1281,6 +1499,14 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.GOOGLE_SIGNED_OUT, 'true');
+      localStorage.removeItem(STORAGE_KEYS.CACHED_GOOGLE_FOLDERS);
+      localStorage.removeItem(STORAGE_KEYS.CACHED_CALENDARS);
+      localStorage.removeItem(STORAGE_KEYS.CACHED_CALENDAR_EVENTS);
+    } catch {
+      // ignore
+    }
     await logout();
     setUser(null);
     setHasValidToken(false);
@@ -1289,6 +1515,127 @@ export default function App() {
     setCalendarEvents([]);
     setCalendarLoadError(null);
     setTasksSyncError(null);
+  };
+
+  // Dedicated Documents/Cadence local folder handlers
+  const handleConnectDocumentsFolder = async () => {
+    setIsLocalFolderBusy(true);
+    setLocalFolderMessage(null);
+    try {
+      const next = await connectDocumentsAppFolder(workspaceSnapshot);
+      setLocalFolderState(next);
+      setLocalFolderMessage({
+        type: 'success',
+        text: `Linked ${next.folderLabel || 'Documents/Cadence'} and synced workspace files.`,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setLocalFolderMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not link Documents/Cadence folder.',
+      });
+    } finally {
+      setIsLocalFolderBusy(false);
+    }
+  };
+
+  const handleSyncDocumentsFolderNow = async () => {
+    setIsLocalFolderBusy(true);
+    setLocalFolderMessage(null);
+    try {
+      const next = await syncSnapshotToLocalFolder(workspaceSnapshot, true);
+      setLocalFolderState(next);
+      if (next.status === 'connected') {
+        setLocalFolderMessage({
+          type: 'success',
+          text: `Synced workspace to ${next.folderLabel || 'Documents/Cadence'}.`,
+        });
+      } else {
+        setLocalFolderMessage({
+          type: 'error',
+          text: 'Folder permission is still needed before syncing.',
+        });
+      }
+    } catch (err) {
+      setLocalFolderMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to write files to local folder.',
+      });
+    } finally {
+      setIsLocalFolderBusy(false);
+    }
+  };
+
+  const handleRestoreDocumentsFolder = async () => {
+    setIsLocalFolderBusy(true);
+    setLocalFolderMessage(null);
+    try {
+      const restored = await restoreSnapshotFromLocalFolder();
+      applyWorkspaceSnapshot(restored);
+      await saveOfflineWorkspaceSnapshot(restored);
+      setLocalFolderMessage({
+        type: 'success',
+        text: 'Workspace restored from Documents/Cadence/cadence-workspace.json.',
+      });
+    } catch (err) {
+      setLocalFolderMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not restore from Documents/Cadence.',
+      });
+    } finally {
+      setIsLocalFolderBusy(false);
+    }
+  };
+
+  const handleDisconnectDocumentsFolder = async () => {
+    setIsLocalFolderBusy(true);
+    setLocalFolderMessage(null);
+    try {
+      await disconnectLocalFolder();
+      const next = await getSavedLocalFolderState();
+      setLocalFolderState(next);
+      setLocalFolderMessage({
+        type: 'success',
+        text: 'Unlinked Documents/Cadence folder. Browser offline storage remains active.',
+      });
+    } finally {
+      setIsLocalFolderBusy(false);
+    }
+  };
+
+  const handleExportBackupFile = () => {
+    downloadWorkspaceBackup(workspaceSnapshot);
+    setLocalFolderMessage({
+      type: 'success',
+      text: 'Downloaded Cadence workspace JSON backup.',
+    });
+  };
+
+  const handleImportBackupFile = async (file: File) => {
+    setIsLocalFolderBusy(true);
+    setLocalFolderMessage(null);
+    try {
+      const parsed = await parseWorkspaceBackupFile(file);
+      applyWorkspaceSnapshot(parsed);
+      await saveOfflineWorkspaceSnapshot(parsed);
+      if (localFolderState.status === 'connected') {
+        const next = await syncSnapshotToLocalFolder(parsed, false);
+        setLocalFolderState(next);
+      }
+      setLocalFolderMessage({
+        type: 'success',
+        text: `Imported workspace from ${file.name}.`,
+      });
+    } catch (err) {
+      setLocalFolderMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to import backup file.',
+      });
+    } finally {
+      setIsLocalFolderBusy(false);
+    }
   };
 
   // Timer controls
@@ -3367,11 +3714,11 @@ export default function App() {
   }, [searchQuery, combinedFolders, habits, countdowns, calendarEvents]);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#111318] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#111318] text-slate-900 dark:text-slate-100 flex flex-col overflow-x-clip">
       {/* Top App Header */}
-      <header className="h-14 bg-white/95 dark:bg-[#171A21]/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-white/[0.07] sticky top-0 z-30 px-3 sm:px-5 flex items-center justify-between gap-3">
-        {/* Left: 3-line Menu Toggle + Brand */}
-        <div className="flex items-center gap-2.5 shrink-0">
+      <header className="h-14 bg-white/95 dark:bg-[#171A21]/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-white/[0.07] sticky top-0 z-30 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
+        {/* Left: 3-line Menu Toggle + Brand + Offline Badge */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -3382,7 +3729,7 @@ export default function App() {
               }
             }}
             aria-label="Toggle navigation sidebar"
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors"
+            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors shrink-0"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -3394,9 +3741,11 @@ export default function App() {
           >
             Cadence
           </button>
+
+          <OfflineIndicator variant="badge" />
         </div>
 
-        {/* Center: Global "Find anything" Search Bar */}
+        {/* Center: Global "Find anything" Search Bar (Tablet & Laptop) */}
         <div className="relative flex-1 max-w-md hidden sm:block">
           <Search
             className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -3463,16 +3812,29 @@ export default function App() {
           )}
         </div>
 
-        {/* Right: + New Quick Menu, Theme Toggle, Settings, Google Sign-In */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Mobile Search Toggle, + New Quick Menu, PWA Install, Theme Toggle, Settings, Google Sign-In */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobileSearchOpen((v) => !v)}
+            aria-label="Toggle search"
+            className={`sm:hidden p-2 rounded-lg border transition-colors ${
+              mobileSearchOpen
+                ? 'border-blue-500/40 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                : 'border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#171A21] text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
           <div className="relative">
             <button
               type="button"
               onClick={() => setNewMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium whitespace-nowrap transition-colors"
+              className="inline-flex items-center gap-1 h-9 px-2.5 sm:px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium whitespace-nowrap transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New</span>
+              <span className="hidden xs:inline sm:inline">New</span>
             </button>
 
             {newMenuOpen && (
@@ -3504,6 +3866,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setNewMenuOpen(false);
+                      setHabitSubView('all');
                       setActiveTab('habits');
                     }}
                     className="w-full px-3.5 py-2 text-left text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-2 transition-colors"
@@ -3553,6 +3916,8 @@ export default function App() {
             )}
           </div>
 
+          <PWAInstallButton compact />
+
           <button
             type="button"
             onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -3587,6 +3952,208 @@ export default function App() {
         </div>
       </header>
 
+      {/* Expandable Mobile Search Bar */}
+      {mobileSearchOpen && (
+        <div className="sm:hidden bg-white dark:bg-[#171A21] border-b border-slate-200/80 dark:border-white/[0.07] px-3 py-2.5 relative z-20">
+          <div className="relative">
+            <Search
+              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find tasks, habits, events..."
+              aria-label="Mobile search"
+              autoFocus
+              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-100/80 dark:bg-[#111318] border border-slate-200/80 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {searchQuery.trim().length > 0 && (
+            <div className="mt-2 bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.08] rounded-xl shadow-lg overflow-hidden">
+              {globalSearchResults.length === 0 ? (
+                <p className="px-3.5 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                  No matching tasks, habits, countdowns, or events.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100 dark:divide-white/[0.06] max-h-64 overflow-y-auto">
+                  {globalSearchResults.map((res) => (
+                    <li key={res.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          res.onSelect();
+                          setSearchQuery('');
+                          setMobileSearchOpen(false);
+                        }}
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04]"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-900 dark:text-white truncate">
+                            {res.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {res.subtitle}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-medium text-blue-500 shrink-0">
+                          {res.kind}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile & Tablet Horizontal Quick-Nav Bar (always accessible without drawer) */}
+      <nav
+        aria-label="Quick views"
+        className="lg:hidden bg-white/90 dark:bg-[#151820]/90 border-b border-slate-200/80 dark:border-white/[0.07] px-2.5 py-1.5 flex items-center gap-1 overflow-x-auto"
+      >
+        {[
+          {
+            id: 'dashboard',
+            label: 'Dashboard',
+            icon: LayoutDashboard,
+            active: activeTab === 'dashboard',
+            onClick: () => setActiveTab('dashboard'),
+          },
+          {
+            id: 'tasks',
+            label: 'Tasks',
+            icon: ListTodo,
+            active: activeTab === 'tasks' && taskViewMode === 'list',
+            onClick: () => {
+              setSidebarFilter({ type: 'all' });
+              setTaskViewMode('list');
+              setActiveTab('tasks');
+            },
+          },
+          {
+            id: 'matrix',
+            label: 'Matrix',
+            icon: Grid2X2,
+            active: activeTab === 'tasks' && taskViewMode === 'matrix',
+            onClick: () => {
+              setSidebarFilter({ type: 'all' });
+              setTaskViewMode('matrix');
+              setActiveTab('tasks');
+            },
+          },
+          {
+            id: 'kanban',
+            label: 'Kanban',
+            icon: Columns3,
+            active: activeTab === 'tasks' && taskViewMode === 'kanban',
+            onClick: () => {
+              setSidebarFilter({ type: 'all' });
+              setTaskViewMode('kanban');
+              setActiveTab('tasks');
+            },
+          },
+          {
+            id: 'timeline',
+            label: 'Timeline',
+            icon: CalendarClock,
+            active: activeTab === 'tasks' && taskViewMode === 'timeline',
+            onClick: () => {
+              setSidebarFilter({ type: 'all' });
+              setTaskViewMode('timeline');
+              setActiveTab('tasks');
+            },
+          },
+          {
+            id: 'timer',
+            label: 'Timer',
+            icon: Timer,
+            active: activeTab === 'timer',
+            onClick: () => setActiveTab('timer'),
+          },
+          {
+            id: 'habits',
+            label: 'Habits',
+            icon: Flame,
+            active: activeTab === 'habits' && habitSubView !== 'matrix',
+            onClick: () => {
+              setHabitSubView('all');
+              setActiveTab('habits');
+            },
+          },
+          {
+            id: 'habit-matrix',
+            label: 'Habit Matrix',
+            icon: Grid3X3,
+            active: activeTab === 'habits' && habitSubView === 'matrix',
+            onClick: () => {
+              setHabitSubView('matrix');
+              setActiveTab('habits');
+            },
+          },
+          {
+            id: 'calendar',
+            label: 'Calendar',
+            icon: CalendarIcon,
+            active: activeTab === 'calendar',
+            onClick: () => setActiveTab('calendar'),
+          },
+          {
+            id: 'countdowns',
+            label: 'Countdowns',
+            icon: Hourglass,
+            active: activeTab === 'countdowns',
+            onClick: () => setActiveTab('countdowns'),
+          },
+          {
+            id: 'analytics',
+            label: 'Analytics',
+            icon: BarChart3,
+            active: activeTab === 'analytics',
+            onClick: () => setActiveTab('analytics'),
+          },
+          {
+            id: 'settings',
+            label: 'Settings',
+            icon: Settings,
+            active: activeTab === 'settings',
+            onClick: () => setActiveTab('settings'),
+          },
+        ].map((nav) => {
+          const Icon = nav.icon;
+          return (
+            <button
+              key={nav.id}
+              type="button"
+              onClick={nav.onClick}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                nav.active
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{nav.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Body Shell: Collapsible Life OS Left Sidebar + Main Viewport */}
       <div className="flex-1 flex min-h-0">
         <Sidebar
@@ -3601,9 +4168,14 @@ export default function App() {
           calendars={calendars}
           hiddenCalendarIds={hiddenCalendarIds}
           activeFilter={sidebarFilter}
+          habitSubView={habitSubView}
           onCloseDesktop={() => setDesktopSidebarOpen(false)}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onSelectTab={(tab) => setActiveTab(tab)}
+          onOpenHabitsSubView={(view) => {
+            setHabitSubView(view);
+            setActiveTab('habits');
+          }}
           onOpenCalendarMode={(mode) => {
             setCalendarViewMode(mode);
             setActiveTab('calendar');
@@ -4045,6 +4617,8 @@ export default function App() {
               isGoogleConnected={hasValidToken}
               isOnline={isOnline}
               isSyncingHabits={isSyncingHabits}
+              subView={habitSubView}
+              onChangeSubView={setHabitSubView}
               onToggleHabitDate={handleToggleHabitDate}
               onToggleHabitSlot={handleToggleHabitSlot}
               onLogHabitValue={handleLogHabitValue}
@@ -4172,6 +4746,15 @@ export default function App() {
               autoLogSessionsToCalendar={autoLogSessionsToCalendar}
               pomodoroSettings={pomodoroSettings}
               isOnline={isOnline}
+              localFolderState={localFolderState}
+              isLocalFolderBusy={isLocalFolderBusy}
+              localFolderMessage={localFolderMessage}
+              onConnectDocumentsFolder={handleConnectDocumentsFolder}
+              onSyncDocumentsFolderNow={handleSyncDocumentsFolderNow}
+              onRestoreDocumentsFolder={handleRestoreDocumentsFolder}
+              onDisconnectDocumentsFolder={handleDisconnectDocumentsFolder}
+              onExportBackupFile={handleExportBackupFile}
+              onImportBackupFile={handleImportBackupFile}
               onSignIn={handleSignIn}
               onSignOut={handleSignOut}
               onSelectCalendar={setSelectedCalendarId}
@@ -4256,7 +4839,7 @@ export default function App() {
       {statusBanner && activeTab !== 'timer' && (
         <div
           role="status"
-          className={`fixed right-4 sm:right-6 z-50 max-w-md rounded-xl border bg-white dark:bg-[#171A21] text-slate-900 dark:text-slate-100 px-4 py-3 shadow-2xl flex items-start gap-3 transition-all ${
+          className={`fixed left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-md rounded-xl border bg-white dark:bg-[#171A21] text-slate-900 dark:text-slate-100 px-4 py-3 shadow-2xl flex items-start gap-3 transition-all ${
             focusBarVisible ? (focusBarMinimized ? 'bottom-20' : 'bottom-24') : 'bottom-4'
           } ${
             statusBanner.type === 'success'
@@ -4328,6 +4911,9 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {/* Floating Offline Indicator */}
+      <OfflineIndicator variant="floating" offsetBottom={focusBarVisible} />
 
       {/* Persistent Bottom Active Focus Bar */}
       <ActiveFocusBar
