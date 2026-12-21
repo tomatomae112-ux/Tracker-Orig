@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Columns2,
   Columns3,
   Eye,
   EyeOff,
@@ -35,13 +36,18 @@ import {
   CalendarViewMode,
   CountdownAccent,
   FolderGroup,
-  GoogleCalendarItem,
   ProjectFolder,
   ProjectTask,
   SidebarFilter,
   TaskWorkspaceView,
 } from '../types';
 import { getLocalOffsetYmd, getLocalTodayYmd, useEscapeKey } from '../utils/time';
+
+interface LocalCalendarEntry {
+  id: string;
+  summary: string;
+  backgroundColor?: string;
+}
 
 interface SidebarProps {
   isDesktopOpen: boolean;
@@ -52,8 +58,8 @@ interface SidebarProps {
   folderGroups: FolderGroup[];
   projects: ProjectFolder[];
   trashedCount: number;
-  calendars: GoogleCalendarItem[];
-  hiddenCalendarIds: Record<string, boolean>;
+  calendars?: LocalCalendarEntry[];
+  hiddenCalendarIds?: Record<string, boolean>;
   activeFilter: SidebarFilter;
   habitSubView?: 'all' | 'board' | 'matrix';
   onCloseDesktop: () => void;
@@ -105,8 +111,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   folderGroups,
   projects,
   trashedCount,
-  calendars,
-  hiddenCalendarIds,
+  calendars = [],
+  hiddenCalendarIds = {},
   activeFilter,
   habitSubView = 'all',
   onCloseDesktop,
@@ -818,14 +824,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => {
-            const targetFilter =
-              activeFilter.type === 'trash' || activeFilter.type === 'completed'
-                ? { type: 'all' as const }
-                : activeFilter;
-            onSelectFilter(targetFilter, 'matrix');
+            onSelectTab('matrix');
             if (isMobileDrawer) onCloseMobile();
           }}
-          className={navItemClass(activeTab === 'tasks' && taskViewMode === 'matrix')}
+          className={navItemClass(activeTab === 'matrix')}
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Grid2X2 className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
@@ -872,14 +874,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (onOpenHabitsSubView) {
-              onOpenHabitsSubView('matrix');
-            } else {
-              onSelectTab('habits');
-            }
+            onSelectTab('habit_matrix');
             if (isMobileDrawer) onCloseMobile();
           }}
-          className={navItemClass(activeTab === 'habits' && habitSubView === 'matrix')}
+          className={navItemClass(activeTab === 'habit_matrix' || (activeTab === 'habits' && habitSubView === 'matrix'))}
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Grid3X3 className="w-4 h-4 text-teal-400 shrink-0" aria-hidden="true" />
@@ -930,6 +928,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="flex items-center gap-2.5 min-w-0">
             <Hourglass className="w-4 h-4 text-violet-400 shrink-0" aria-hidden="true" />
             <span className="truncate">Countdowns</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onSelectTab('split');
+            if (isMobileDrawer) onCloseMobile();
+          }}
+          className={navItemClass(activeTab === 'split')}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Columns2 className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">Split View</span>
           </span>
         </button>
       </div>

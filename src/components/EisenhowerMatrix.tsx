@@ -236,6 +236,9 @@ export const EisenhowerMatrix: React.FC<EisenhowerMatrixProps> = ({
                                             ? 'google-task'
                                             : 'custom-task',
                                         priority: task.priority,
+                                        category: task.category,
+                                        tags: task.tags,
+                                        plannedDurationMin: task.plannedDurationMin,
                                         googleTaskListId:
                                           task.source === 'google' ? task.listId : undefined,
                                         googleTaskId:

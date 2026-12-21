@@ -1382,3 +1382,111 @@ export function playCompletionChime(): void {
     // ignore Web Audio restriction
   }
 }
+
+export function normalizeHHMM(value?: string | null): string {
+  if (!value) return '';
+  const trimmed = value.trim();
+  const hhmm = trimmed.match(/^(\d{1,2}):(\d{2})/);
+  if (hhmm) {
+    const h = Math.min(23, Math.max(0, Number(hhmm[1])));
+    const m = Math.min(59, Math.max(0, Number(hhmm[2])));
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const isoMatch = trimmed.match(/T(\d{2}):(\d{2})/);
+  if (isoMatch) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      const parts = getManilaParts(parsed);
+      return `${String(parts.hour).padStart(2, '0')}:${String(parts.minute).padStart(2, '0')}`;
+    }
+    return `${isoMatch[1]}:${isoMatch[2]}`;
+  }
+  return '';
+}
+
+export function calculateDurationMin(startTime?: string, endTime?: string): number | '' {
+  const s = normalizeHHMM(startTime);
+  const e = normalizeHHMM(endTime);
+  if (!s || !e) return '';
+  const [sh, sm] = s.split(':').map(Number);
+  const [eh, em] = e.split(':').map(Number);
+  let diff = eh * 60 + em - (sh * 60 + sm);
+  if (diff < 0) diff += 24 * 60;
+  return diff;
+}
+
+export function calculateDateTimeDurationMin(
+  startDate?: string,
+  startTime?: string,
+  endDate?: string,
+  endTime?: string,
+): number | '' {
+  const s = normalizeHHMM(startTime);
+  const e = normalizeHHMM(endTime);
+  if (!s || !e) return '';
+  const sd = toYmdDate(startDate);
+  const ed = toYmdDate(endDate);
+  if (!sd || !ed) return calculateDurationMin(s, e);
+  const [sy, sm, sday] = sd.split('-').map(Number);
+  const [ey, em, eday] = ed.split('-').map(Number);
+  const [sh, smin] = s.split(':').map(Number);
+  const [eh, emin] = e.split(':').map(Number);
+  const startUtc = Date.UTC(sy, sm - 1, sday, sh, smin);
+  const endUtc = Date.UTC(ey, em - 1, eday, eh, emin);
+  let diff = Math.round((endUtc - startUtc) / 60000);
+  if (sd === ed && diff < 0) {
+    diff += 24 * 60;
+  }
+  return diff >= 0 ? diff : '';
+}
+
+export function calculateDaysDelayed(oldDate?: string, newDate?: string): number {
+  if (!oldDate || !newDate) return 0;
+  const oMatch = oldDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const nMatch = newDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!oMatch || !nMatch) return 0;
+  const oldUtc = Date.UTC(Number(oMatch[1]), Number(oMatch[2]) - 1, Number(oMatch[3]));
+  const newUtc = Date.UTC(Number(nMatch[1]), Number(nMatch[2]) - 1, Number(nMatch[3]));
+  return Math.round((newUtc - oldUtc) / 86_400_000);
+}
+
+export function toYmdDate(value?: string | null): string {
+  if (!value) return '';
+  const trimmed = value.trim();
+  const ymd = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (ymd) return ymd[1];
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    const p = getManilaParts(parsed);
+    return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+export function formatRecordId(prefix: 'TSK' | 'HAB' | 'PRC', num: number): string {
+  return `${prefix}-${String(Math.max(1, Math.floor(num))).padStart(4, '0')}`;
+}
+
+export function getHabitTargetCount(habit: Habit): number {
+  if (habit.habitType === 'measurable') {
+    return Math.max(1, habit.targetValue ?? 1);
+  }
+  if (habit.routineSlots && habit.routineSlots.length > 0) {
+    return habit.routineSlots.length;
+  }
+  return 1;
+}
+
+export function getNowHHMM(date: Date = new Date()): string {
+  const parts = getManilaParts(date);
+  return `${String(parts.hour).padStart(2, '0')}:${String(parts.minute).padStart(2, '0')}`;
+}
+
+export function getHabitDurationUnit(unit?: string): 'minutes' | 'hours' | null {
+  if (!unit) return null;
+  const u = unit.trim().toLowerCase();
+  if (/^(min|mins|minute|minutes|m)$/.test(u)) return 'minutes';
+  if (/^(hr|hrs|hour|hours|h)$/.test(u)) return 'hours';
+  return null;
+}
+

@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Columns3,
   CornerDownRight,
   Flag,
@@ -15,6 +16,7 @@ import {
   FolderPlus,
   Grid2X2,
   Hash,
+  Hourglass,
   IndentDecrease,
   IndentIncrease,
   ListTodo,
@@ -22,7 +24,6 @@ import {
   Pencil,
   Play,
   Plus,
-  RefreshCw,
   RotateCcw,
   Trash2,
   X,
@@ -41,6 +42,7 @@ import {
   UpcomingCalendarEvent,
 } from '../types';
 import {
+  formatClockTime12h,
   formatDueYmd,
   formatHMS,
   getLocalOffsetYmd,
@@ -65,14 +67,9 @@ interface ProjectFoldersProps {
   elapsedTimerSeconds: number;
   liveTimerSeconds: number;
   expandedFolderIds: Record<string, boolean>;
-  isGoogleConnected: boolean;
-  isOnline: boolean;
-  isSyncingTasks: boolean;
-  lastSyncedAt: string | null;
-  syncError: string | null;
+  categories?: string[];
   onChangeTaskViewMode: (mode: TaskWorkspaceView) => void;
   onToggleFolder: (folderId: string) => void;
-  onSyncNow: () => void;
   onCreateFolderGroup: (name: string, accent: CountdownAccent) => void;
   onRenameFolderGroup: (groupId: string, newName: string) => void;
   onDeleteFolderGroup: (groupId: string) => void;
@@ -91,14 +88,19 @@ interface ProjectFoldersProps {
   onMoveKanbanStage: (task: ProjectTask, stage: KanbanStage) => Promise<void>;
   onRescheduleTaskDue: (task: ProjectTask, dueYmd?: string) => Promise<void>;
   onSelectFocusItem: (item: FocusItem, autoStart?: boolean) => void;
+  onPinTaskAsCountdown?: (task: ProjectTask, folderTitle: string) => void;
   onAddTask: (
     folderId: string,
     input: {
       title: string;
       priority: PriorityLevel;
+      plannedDate?: string;
+      plannedTime?: string;
+      plannedDurationMin?: number;
       due?: string;
       parentId?: string;
       tags?: string[];
+      category?: string;
     },
   ) => Promise<void>;
   onToggleComplete: (task: ProjectTask) => Promise<void>;
@@ -107,9 +109,15 @@ interface ProjectFoldersProps {
     updates: {
       title: string;
       priority: PriorityLevel;
+      plannedDate?: string;
+      plannedTime?: string;
+      plannedDurationMin?: number;
+      startTime?: string;
+      endTime?: string;
       due?: string;
       notes?: string;
       tags?: string[];
+      category?: string;
       targetListId?: string;
     },
   ) => Promise<void>;
@@ -174,14 +182,9 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
   elapsedTimerSeconds,
   liveTimerSeconds,
   expandedFolderIds,
-  isGoogleConnected,
-  isOnline,
-  isSyncingTasks,
-  lastSyncedAt,
-  syncError,
+  categories = ['Work', 'Study', 'Health', 'Personal', 'Finance', 'Errands', 'Creative', 'Admin'],
   onChangeTaskViewMode,
   onToggleFolder,
-  onSyncNow,
   onCreateFolderGroup,
   onRenameFolderGroup,
   onDeleteFolderGroup,
@@ -194,6 +197,7 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
   onMoveKanbanStage,
   onRescheduleTaskDue,
   onSelectFocusItem,
+  onPinTaskAsCountdown,
   onAddTask,
   onToggleComplete,
   onUpdateTask,
@@ -206,10 +210,13 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newFolderId, setNewFolderId] = useState<string>('');
   const [newPriority, setNewPriority] = useState<PriorityLevel>('none');
+  const [newPlannedDate, setNewPlannedDate] = useState('');
+  const [newPlannedTime, setNewPlannedTime] = useState('');
+  const [newPlannedDuration, setNewPlannedDuration] = useState('');
   const [newDue, setNewDue] = useState('');
   const [newTagsInput, setNewTagsInput] = useState('');
   const [openQuickOption, setOpenQuickOption] = useState<
-    'none' | 'project' | 'priority' | 'due' | 'tags'
+    'none' | 'project' | 'priority' | 'plan' | 'due' | 'tags'
   >('none');
   const [isAddingTask, setIsAddingTask] = useState(false);
 
@@ -280,9 +287,15 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
   const [editTitle, setEditTitle] = useState('');
   const [editFolderId, setEditFolderId] = useState('');
   const [editPriority, setEditPriority] = useState<PriorityLevel>('none');
+  const [editPlannedDate, setEditPlannedDate] = useState('');
+  const [editPlannedTime, setEditPlannedTime] = useState('');
+  const [editPlannedDuration, setEditPlannedDuration] = useState('');
+  const [editStartTime, setEditStartTime] = useState('');
+  const [editEndTime, setEditEndTime] = useState('');
   const [editDue, setEditDue] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editCategory, setEditCategory] = useState(categories[0] || 'Work');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Permanent delete confirm
@@ -360,18 +373,19 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
     if (activeFilter.type === 'completed') {
       return task.status === 'completed';
     }
+    const getTaskDate = (t: ProjectTask) => t.plannedDate || t.due;
     if (activeFilter.type === 'today') {
-      return task.due === todayYmd || allSubtasks.some((st) => st.due === todayYmd);
+      return getTaskDate(task) === todayYmd || allSubtasks.some((st) => getTaskDate(st) === todayYmd);
     }
     if (activeFilter.type === 'tomorrow') {
-      return task.due === tomorrowYmd || allSubtasks.some((st) => st.due === tomorrowYmd);
+      return getTaskDate(task) === tomorrowYmd || allSubtasks.some((st) => getTaskDate(st) === tomorrowYmd);
     }
     if (activeFilter.type === 'next7') {
       const inRange = (d?: string) => Boolean(d && d >= todayYmd && d <= next7Ymd);
-      return inRange(task.due) || allSubtasks.some((st) => inRange(st.due));
+      return inRange(getTaskDate(task)) || allSubtasks.some((st) => inRange(getTaskDate(st)));
     }
     if (activeFilter.type === 'inbox') {
-      return !task.due;
+      return !task.plannedDate && !task.due;
     }
     if (activeFilter.type === 'tag') {
       const targetTag = activeFilter.tag;
@@ -413,21 +427,30 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
         activeFilter.type === 'tag' && activeFilter.tag ? [activeFilter.tag] : [];
       const combinedTags = Array.from(new Set([...parsedTags, ...activeTag]));
 
-      const defaultDue =
-        newDue ||
+      const defaultPlannedDate =
+        newPlannedDate ||
         (activeFilter.type === 'today'
           ? todayYmd
           : activeFilter.type === 'tomorrow'
             ? tomorrowYmd
             : undefined);
+      const parsedPlannedMin = newPlannedDuration.trim()
+        ? Math.max(1, Number(newPlannedDuration) || 0)
+        : undefined;
 
       await onAddTask(effectiveTargetFolderId, {
         title: trimmed,
         priority: newPriority,
-        due: defaultDue,
+        plannedDate: defaultPlannedDate,
+        plannedTime: newPlannedTime.trim() || undefined,
+        plannedDurationMin: parsedPlannedMin,
+        due: newDue || undefined,
         tags: combinedTags.length > 0 ? combinedTags : undefined,
       });
       setNewTitle('');
+      setNewPlannedDate('');
+      setNewPlannedTime('');
+      setNewPlannedDuration('');
       setNewDue('');
       setNewTagsInput('');
       setNewPriority('none');
@@ -486,9 +509,15 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
     setEditTitle(task.title);
     setEditFolderId(task.listId);
     setEditPriority(task.priority);
+    setEditPlannedDate(task.plannedDate || '');
+    setEditPlannedTime(task.plannedTime || '');
+    setEditPlannedDuration(task.plannedDurationMin ? String(task.plannedDurationMin) : '');
+    setEditStartTime(task.startTime || '');
+    setEditEndTime(task.endTime || '');
     setEditDue(task.due || '');
     setEditTags((task.tags || []).map((t) => `#${t}`).join(' '));
     setEditNotes(task.notes || '');
+    setEditCategory(task.category || categories[0] || 'Work');
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -496,12 +525,22 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
     if (!editingTask || !editTitle.trim()) return;
     setIsSavingEdit(true);
     try {
+      const parsedPlannedMin = editPlannedDuration.trim()
+        ? Math.max(1, Number(editPlannedDuration) || 0)
+        : undefined;
+
       await onUpdateTask(editingTask, {
         title: editTitle.trim(),
         priority: editPriority,
+        plannedDate: editPlannedDate || undefined,
+        plannedTime: editPlannedTime.trim() || undefined,
+        plannedDurationMin: parsedPlannedMin,
+        startTime: editStartTime.trim() || undefined,
+        endTime: editEndTime.trim() || undefined,
         due: editDue || undefined,
         notes: editNotes.trim() || undefined,
         tags: parseTagsString(editTags),
+        category: editCategory.trim() || 'Work',
         targetListId: !editingTask.parentId ? editFolderId : undefined,
       });
       setEditingTask(null);
@@ -531,6 +570,9 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
     projectLabel: folderTitle,
     source: isSubtask ? 'google-subtask' : task.source === 'google' ? 'google-task' : 'custom-task',
     priority: task.priority,
+    category: task.category,
+    tags: task.tags,
+    plannedDurationMin: task.plannedDurationMin,
     googleTaskListId: task.source === 'google' ? task.listId : undefined,
     googleTaskId: task.source === 'google' ? task.id : undefined,
   });
@@ -823,8 +865,14 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
                 )}
               </div>
 
-              {(task.due ||
+              {(task.plannedDate ||
+                task.plannedTime ||
+                task.plannedDurationMin ||
+                task.due ||
                 task.priority !== 'none' ||
+                task.workflowStatus === 'In Progress' ||
+                task.workflowStatus === 'Rescheduled' ||
+                (task.durationMin && task.durationMin > 0) ||
                 (task.tags && task.tags.length > 0) ||
                 subtasks.length > 0 ||
                 task.notes) && (
@@ -834,42 +882,61 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
                       {task.priority}
                     </span>
                   )}
-                  {task.due && (
-                    <>
-                      {task.priority !== 'none' && <span aria-hidden="true">·</span>}
-                      <span
-                        className={
-                          task.due < todayYmd && !isCompleted
-                            ? 'text-rose-400 font-medium'
-                            : ''
-                        }
-                      >
-                        {formatDueYmd(task.due)}
-                      </span>
-                    </>
+                  {!isCompleted && task.workflowStatus === 'In Progress' && (
+                    <span className="font-medium text-blue-500 dark:text-blue-400">
+                      In Progress
+                    </span>
                   )}
+                  {!isCompleted && task.workflowStatus === 'Rescheduled' && (
+                    <span className="font-medium text-amber-500 dark:text-amber-400">
+                      Rescheduled
+                    </span>
+                  )}
+                  {(task.plannedDate || task.plannedTime || task.plannedDurationMin) && (
+                    <span
+                      className={
+                        task.plannedDate && task.plannedDate < todayYmd && !isCompleted
+                          ? 'text-amber-500 dark:text-amber-400 font-medium'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }
+                    >
+                      Plan
+                      {task.plannedDate ? ` ${formatDueYmd(task.plannedDate)}` : ''}
+                      {task.plannedTime ? ` ${formatClockTime12h(task.plannedTime)}` : ''}
+                      {task.plannedDurationMin ? ` (${task.plannedDurationMin}m)` : ''}
+                    </span>
+                  )}
+                  {task.due && (
+                    <span
+                      className={
+                        task.due < todayYmd && !isCompleted
+                          ? 'text-rose-400 font-medium'
+                          : ''
+                      }
+                    >
+                      Due {formatDueYmd(task.due)}
+                    </span>
+                  )}
+                  {task.durationMin && task.durationMin > 0 ? (
+                    <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {Math.round(task.durationMin)}m tracked
+                    </span>
+                  ) : null}
                   {subtasks.length > 0 && (
-                    <>
-                      {(task.priority !== 'none' || task.due) && <span aria-hidden="true">·</span>}
-                      <span className="tabular-nums">
-                        {subtasks.length - openSubCount}/{subtasks.length} subtasks
-                      </span>
-                    </>
+                    <span className="tabular-nums">
+                      {subtasks.length - openSubCount}/{subtasks.length} subtasks
+                    </span>
                   )}
                   {task.tags &&
                     task.tags.map((tag) => (
-                      <React.Fragment key={tag}>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-slate-400 dark:text-slate-400">#{tag}</span>
-                      </React.Fragment>
+                      <span key={tag} className="text-slate-400 dark:text-slate-400">
+                        #{tag}
+                      </span>
                     ))}
                   {task.notes && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate max-w-[200px] text-slate-400 dark:text-slate-500">
-                        {task.notes}
-                      </span>
-                    </>
+                    <span className="truncate max-w-[200px] text-slate-400 dark:text-slate-500">
+                      {task.notes}
+                    </span>
                   )}
                 </div>
               )}
@@ -889,6 +956,18 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
               <Play className="w-3.5 h-3.5 fill-current" />
               <span className="hidden @xl:inline">Focus</span>
             </button>
+
+            {onPinTaskAsCountdown && task.status !== 'completed' && (
+              <button
+                type="button"
+                onClick={() => onPinTaskAsCountdown(task, projectTitle)}
+                title="Pin task as countdown before doing it"
+                aria-label={`Pin ${task.title} as countdown`}
+                className="p-2 rounded-lg text-slate-400 hover:text-violet-500 hover:bg-violet-500/12 transition-colors"
+              >
+                <Hourglass className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <div className="hidden @xl:flex items-center gap-0.5 opacity-75 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
               <button
@@ -1508,11 +1587,7 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
             {filterTitle}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-            {isGoogleConnected
-              ? lastSyncedAt
-                ? `Synced with Google Tasks · ${lastSyncedAt}`
-                : 'Synced with Google Tasks'
-              : 'Local workspace (offline-ready)'}
+            Local offline workspace · Folders stay independent from Excel Categories
           </p>
         </div>
 
@@ -1573,25 +1648,8 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
             <span>Project</span>
           </button>
 
-          {isGoogleConnected && (
-            <button
-              type="button"
-              onClick={onSyncNow}
-              disabled={isSyncingTasks || !isOnline}
-              aria-label="Sync with Google Tasks"
-              className="p-2.5 rounded-lg border border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-slate-300 hover:text-blue-400 hover:bg-slate-50 dark:hover:bg-white/[0.04] disabled:opacity-50 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingTasks ? 'animate-spin' : ''}`} />
-            </button>
-          )}
         </div>
       </div>
-
-      {syncError && (
-        <div className="px-5 py-2.5 bg-red-50 dark:bg-rose-500/10 border-b border-red-200 dark:border-rose-500/20 text-xs text-red-700 dark:text-rose-300">
-          {syncError}
-        </div>
-      )}
 
       {/* New Folder Form */}
       {createPanel === 'group' && (
@@ -1748,16 +1806,41 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
             <button
               type="button"
               onClick={() =>
-                setOpenQuickOption((cur) => (cur === 'due' ? 'none' : 'due'))
+                setOpenQuickOption((cur) => (cur === 'plan' ? 'none' : 'plan'))
               }
               className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
-                openQuickOption === 'due' || newDue
+                openQuickOption === 'plan' || newPlannedDate || newPlannedTime || newPlannedDuration
                   ? 'bg-blue-500/15 text-blue-500 dark:text-blue-400'
                   : 'bg-slate-100 dark:bg-[#1D212B] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
+              <Clock className="w-3 h-3" aria-hidden="true" />
+              <span>
+                {newPlannedDate || newPlannedTime || newPlannedDuration
+                  ? [
+                      newPlannedDate ? formatDueYmd(newPlannedDate) : 'Plan',
+                      newPlannedTime ? formatClockTime12h(newPlannedTime) : '',
+                      newPlannedDuration ? `${newPlannedDuration}m` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'Plan time'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setOpenQuickOption((cur) => (cur === 'due' ? 'none' : 'due'))
+              }
+              className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                openQuickOption === 'due' || newDue
+                  ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400'
+                  : 'bg-slate-100 dark:bg-[#1D212B] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
               <CalendarClock className="w-3 h-3" aria-hidden="true" />
-              <span>{newDue ? formatDueYmd(newDue) : 'Due date'}</span>
+              <span>{newDue ? `Due ${formatDueYmd(newDue)}` : 'Due date'}</span>
             </button>
 
             <button
@@ -1829,6 +1912,70 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
                   {p.label}
                 </button>
               ))}
+            </div>
+          )}
+
+          {openQuickOption === 'plan' && (
+            <div className="pt-1 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setNewPlannedDate(todayYmd)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                  newPlannedDate === todayYmd
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 dark:bg-[#1D212B] text-slate-700 dark:text-slate-200 hover:bg-blue-600 hover:text-white'
+                }`}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewPlannedDate(tomorrowYmd)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                  newPlannedDate === tomorrowYmd
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 dark:bg-[#1D212B] text-slate-700 dark:text-slate-200 hover:bg-blue-600 hover:text-white'
+                }`}
+              >
+                Tomorrow
+              </button>
+              <input
+                type="date"
+                aria-label="Planned date"
+                value={newPlannedDate}
+                onChange={(e) => setNewPlannedDate(e.target.value)}
+                className="min-h-[32px] px-2.5 py-1 text-xs bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-700 dark:text-slate-200"
+              />
+              <input
+                type="time"
+                aria-label="Planned time"
+                value={newPlannedTime}
+                onChange={(e) => setNewPlannedTime(e.target.value)}
+                className="min-h-[32px] px-2.5 py-1 text-xs font-mono bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-700 dark:text-slate-200"
+              />
+              <input
+                type="number"
+                min={1}
+                aria-label="Planned duration minutes"
+                value={newPlannedDuration}
+                onChange={(e) => setNewPlannedDuration(e.target.value)}
+                placeholder="Min (e.g. 45)"
+                className="w-28 min-h-[32px] px-2.5 py-1 text-xs font-mono bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-700 dark:text-slate-200"
+              />
+              {(newPlannedDate || newPlannedTime || newPlannedDuration) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewPlannedDate('');
+                    setNewPlannedTime('');
+                    setNewPlannedDuration('');
+                    setOpenQuickOption('none');
+                  }}
+                  className="text-xs text-slate-400 hover:text-slate-200 px-2 py-1"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           )}
 
@@ -2222,7 +2369,7 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  Due Date
+                  Due Date (Deadline)
                 </label>
                 <input
                   type="date"
@@ -2230,6 +2377,50 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
                   onChange={(e) => setEditDue(e.target.value)}
                   className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
                 />
+              </div>
+            </div>
+
+            {/* Google-Calendar-style Planned Schedule (separate from Due Date) */}
+            <div className="rounded-lg border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#111318]/70 p-3 space-y-2.5">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                Planned Schedule <span className="text-slate-400 font-normal">(when you plan to do it)</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Planned Date
+                  </label>
+                  <input
+                    type="date"
+                    value={editPlannedDate}
+                    onChange={(e) => setEditPlannedDate(e.target.value)}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 text-xs bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Planned Time (24h)
+                  </label>
+                  <input
+                    type="time"
+                    value={editPlannedTime}
+                    onChange={(e) => setEditPlannedTime(e.target.value)}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Planned Duration (Min)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editPlannedDuration}
+                    onChange={(e) => setEditPlannedDuration(e.target.value)}
+                    placeholder="e.g. 45"
+                    className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
+                  />
+                </div>
               </div>
             </div>
 
@@ -2261,6 +2452,86 @@ export const ProjectFolders: React.FC<ProjectFoldersProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Independent Excel Category */}
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                Excel Category (independent of folder)
+              </label>
+              <select
+                value={editCategory}
+                onChange={(e) => setEditCategory(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-1.5 text-sm bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
+              >
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+                {!categories.includes(editCategory) && editCategory && (
+                  <option value={editCategory}>{editCategory}</option>
+                )}
+              </select>
+            </div>
+
+            {/* Automatic App Tracking + Optional Manual Start & End Time */}
+            <div className="rounded-lg border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/50 dark:bg-[#111318]/50 px-3.5 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  Actual Start / End Time &amp; Status
+                </span>
+                <span
+                  className={`font-semibold ${
+                    editingTask.status === 'completed'
+                      ? 'text-emerald-500'
+                      : editingTask.workflowStatus === 'In Progress'
+                        ? 'text-blue-500'
+                        : editingTask.workflowStatus === 'Rescheduled'
+                          ? 'text-amber-500'
+                          : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {editingTask.status === 'completed'
+                    ? 'Done'
+                    : editingTask.workflowStatus || 'Not Started'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Start Time (optional)
+                  </label>
+                  <input
+                    type="time"
+                    value={editStartTime}
+                    onChange={(e) => setEditStartTime(e.target.value)}
+                    className="w-full min-h-[36px] px-2 py-1 text-xs font-mono bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    End Time (optional)
+                  </label>
+                  <input
+                    type="time"
+                    value={editEndTime}
+                    onChange={(e) => setEditEndTime(e.target.value)}
+                    className="w-full min-h-[36px] px-2 py-1 text-xs font-mono bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.08] rounded-lg text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div className="col-span-2 sm:col-span-1 flex flex-col justify-end">
+                  <div className="min-h-[36px] flex items-center px-2.5 rounded-lg bg-slate-100/80 dark:bg-white/[0.04] text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                    Tracked:{' '}
+                    {editingTask.durationMin && editingTask.durationMin > 0
+                      ? `${Math.round(editingTask.durationMin * 10) / 10}m`
+                      : '—'}
+                  </div>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                Leave blank to let the focus timer and checkbox fill these automatically, or enter times manually.
+              </p>
             </div>
 
             <div>

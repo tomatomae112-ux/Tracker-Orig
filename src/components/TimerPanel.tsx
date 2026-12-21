@@ -41,10 +41,6 @@ interface TimerPanelProps {
   isSaving: boolean;
   todaySeconds: number;
   todaySessionCount: number;
-  targetCalendarLabel: string;
-  autoLogSessionsToCalendar: boolean;
-  isCalendarConnected: boolean;
-  isOnline: boolean;
   statusBanner: StatusBanner | null;
   onChangeMode: (mode: TimerMode) => void;
   onUpdatePomodoroSettings: (next: PomodoroSettings) => void;
@@ -53,9 +49,9 @@ interface TimerPanelProps {
   onStart: () => void;
   onPause: () => void;
   onStop: () => void;
+  onCompleteItem?: () => void;
+  canCompleteItem?: boolean;
   onDiscard: () => void;
-  onLogSessionFromBanner: (sessionId: string) => void;
-  onReconnectGoogle: () => void;
   onDismissBanner: () => void;
 }
 
@@ -73,10 +69,6 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
   isSaving,
   todaySeconds,
   todaySessionCount,
-  targetCalendarLabel,
-  autoLogSessionsToCalendar,
-  isCalendarConnected,
-  isOnline,
   statusBanner,
   onChangeMode,
   onUpdatePomodoroSettings,
@@ -85,9 +77,9 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
   onStart,
   onPause,
   onStop,
+  onCompleteItem,
+  canCompleteItem = false,
   onDiscard,
-  onLogSessionFromBanner,
-  onReconnectGoogle,
   onDismissBanner,
 }) => {
   const [showPomodoroConfig, setShowPomodoroConfig] = useState(false);
@@ -427,14 +419,8 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
 
           <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
             {isBreakPhase
-              ? 'Break time is not logged to your calendar.'
-              : isCalendarConnected && isOnline
-                ? autoLogSessionsToCalendar
-                  ? `Sessions save locally and log to ${targetCalendarLabel}.`
-                  : `Sessions save locally. Log to ${targetCalendarLabel} anytime.`
-                : !isOnline
-                  ? 'Offline · Finished sessions save locally.'
-                  : 'Sessions save locally. Connect Google to log to Calendar.'}
+              ? 'Break time is not logged to session totals.'
+              : 'Finished focus sessions save locally and feed into Analytics & Excel export.'}
           </p>
         </div>
 
@@ -471,6 +457,18 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
             >
               <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
               <span>{isSaving ? 'Logging...' : 'Stop & Log'}</span>
+            </button>
+          )}
+
+          {!isBreakPhase && activeItem && canCompleteItem && onCompleteItem && (
+            <button
+              type="button"
+              onClick={onCompleteItem}
+              disabled={isSaving}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+            >
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <span>Completed</span>
             </button>
           )}
 
@@ -539,26 +537,6 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
                 <p className="font-medium">{statusBanner.title}</p>
                 <p className="mt-0.5 text-xs opacity-90">{statusBanner.detail}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-3">
-                  {statusBanner.requiresReconnect && (
-                    <button
-                      type="button"
-                      onClick={onReconnectGoogle}
-                      disabled={!isOnline}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium disabled:opacity-50"
-                    >
-                      Reconnect Google Calendar
-                    </button>
-                  )}
-                  {statusBanner.actionLabel && statusBanner.actionSessionId && (
-                    <button
-                      type="button"
-                      onClick={() => onLogSessionFromBanner(statusBanner.actionSessionId!)}
-                      disabled={isSaving || !isCalendarConnected || !isOnline}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
-                    >
-                      {statusBanner.actionLabel}
-                    </button>
-                  )}
                   {statusBanner.linkUrl && (
                     <a
                       href={statusBanner.linkUrl}
@@ -566,7 +544,7 @@ export const TimerPanel: React.FC<TimerPanelProps> = ({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2 hover:opacity-80"
                     >
-                      <span>{statusBanner.linkLabel || 'Open in Google Calendar'}</span>
+                      <span>{statusBanner.linkLabel || 'Open link'}</span>
                       <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                     </a>
                   )}

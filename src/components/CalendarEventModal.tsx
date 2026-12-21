@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Pin, Play, Trash2, X } from 'lucide-react';
 import {
-  GoogleCalendarItem,
   PriorityLevel,
   ProjectFolder,
   UpcomingCalendarEvent,
@@ -17,14 +16,19 @@ import {
 } from '../utils/time';
 import { ConfirmModal } from './ConfirmModal';
 
+interface LocalCalendarDef {
+  id: string;
+  summary: string;
+  primary?: boolean;
+  backgroundColor?: string;
+}
+
 interface CalendarEventModalProps {
   isOpen: boolean;
   editingEvent: UpcomingCalendarEvent | null;
   initialSlotStart?: Date | null;
-  writableCalendars: GoogleCalendarItem[];
+  writableCalendars: LocalCalendarDef[];
   folders: ProjectFolder[];
-  isGoogleConnected: boolean;
-  isOnline: boolean;
   onClose: () => void;
   onSaveEvent: (input: {
     existingEvent?: UpcomingCalendarEvent;
@@ -38,7 +42,14 @@ interface CalendarEventModalProps {
   onDeleteEvent: (event: UpcomingCalendarEvent) => Promise<void>;
   onCreateTaskFromSlot: (
     folderId: string,
-    input: { title: string; priority: PriorityLevel; due?: string },
+    input: {
+      title: string;
+      priority: PriorityLevel;
+      plannedDate?: string;
+      plannedTime?: string;
+      plannedDurationMin?: number;
+      due?: string;
+    },
   ) => Promise<void>;
   onStartFocusFromEvent: (event: UpcomingCalendarEvent) => void;
   onPinEventAsCountdown: (event: UpcomingCalendarEvent) => void;
@@ -50,8 +61,6 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   initialSlotStart,
   writableCalendars,
   folders,
-  isGoogleConnected,
-  isOnline,
   onClose,
   onSaveEvent,
   onDeleteEvent,
@@ -75,6 +84,9 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   const [taskTitle, setTaskTitle] = useState('');
   const [taskFolderId, setTaskFolderId] = useState('');
   const [taskPriority, setTaskPriority] = useState<PriorityLevel>('none');
+  const [taskPlannedDate, setTaskPlannedDate] = useState('');
+  const [taskPlannedTime, setTaskPlannedTime] = useState('');
+  const [taskPlannedDuration, setTaskPlannedDuration] = useState('60');
   const [taskDue, setTaskDue] = useState('');
 
   const [isSaving, setIsSaving] = useState(false);
@@ -125,7 +137,13 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
     setTaskTitle('');
     setTaskFolderId(folders[0]?.id || '');
     setTaskPriority('none');
-    setTaskDue(toLocalYmd(baseStart));
+    const slotParts = getManilaParts(baseStart);
+    setTaskPlannedDate(toLocalYmd(baseStart));
+    setTaskPlannedTime(
+      `${String(slotParts.hour).padStart(2, '0')}:${String(slotParts.minute).padStart(2, '0')}`,
+    );
+    setTaskPlannedDuration('60');
+    setTaskDue('');
   }, [isOpen, editingEvent, initialSlotStart, writableCalendars, folders]);
 
   if (!isOpen) return null;
@@ -173,9 +191,15 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
     if (!taskTitle.trim() || !taskFolderId) return;
     setIsSaving(true);
     try {
+      const parsedMin = taskPlannedDuration.trim()
+        ? Math.max(1, Number(taskPlannedDuration) || 0)
+        : undefined;
       await onCreateTaskFromSlot(taskFolderId, {
         title: taskTitle.trim(),
         priority: taskPriority,
+        plannedDate: taskPlannedDate || undefined,
+        plannedTime: taskPlannedTime || undefined,
+        plannedDurationMin: parsedMin,
         due: taskDue || undefined,
       });
       onClose();
@@ -289,7 +313,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  Google Calendar Event
+                  Calendar Event
                 </button>
                 <button
                   type="button"
@@ -448,15 +472,13 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                   {!isReadOnlyEvent && (
                     <button
                       type="submit"
-                      disabled={
-                        !summary.trim() || isSaving || !isGoogleConnected || !isOnline
-                      }
+                      disabled={!summary.trim() || isSaving}
                       className="min-h-[40px] px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium disabled:opacity-50 transition-colors"
                     >
                       {isSaving
                         ? 'Saving...'
                         : editingEvent
-                          ? 'Save to Google Calendar'
+                          ? 'Save Event'
                           : 'Create Event'}
                     </button>
                   )}
@@ -479,7 +501,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     Project Folder
@@ -512,18 +534,61 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                     <option value="low">Low (Blue)</option>
                   </select>
                 </div>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    Due Date
-                  </label>
-                  <input
-                    type="date"
-                    value={taskDue}
-                    onChange={(e) => setTaskDue(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
-                  />
+              <div className="rounded-lg border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/60 dark:bg-[#111318]/70 p-3 space-y-2.5">
+                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  Planned Schedule (when you&apos;ll do it)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      Planned Date
+                    </label>
+                    <input
+                      type="date"
+                      value={taskPlannedDate}
+                      onChange={(e) => setTaskPlannedDate(e.target.value)}
+                      className="w-full min-h-[38px] px-2 py-1.5 text-xs bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      Planned Time
+                    </label>
+                    <input
+                      type="time"
+                      value={taskPlannedTime}
+                      onChange={(e) => setTaskPlannedTime(e.target.value)}
+                      className="w-full min-h-[38px] px-2 py-1.5 text-xs font-mono bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      Duration (min)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={taskPlannedDuration}
+                      onChange={(e) => setTaskPlannedDuration(e.target.value)}
+                      placeholder="60"
+                      className="w-full min-h-[38px] px-2 py-1.5 text-xs font-mono bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Due Date / Deadline <span className="text-slate-400 font-normal">(optional, separate from planned date)</span>
+                </label>
+                <input
+                  type="date"
+                  value={taskDue}
+                  onChange={(e) => setTaskDue(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 py-2 text-xs bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                />
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">
@@ -550,7 +615,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
       <ConfirmModal
         isOpen={showDeleteConfirm}
         title={`Delete "${editingEvent?.summary}"?`}
-        description="This will permanently delete this event from your Google Calendar."
+        description="This will permanently delete this event from your local calendar."
         confirmLabel="Delete Event"
         variant="danger"
         isBusy={isDeleting}

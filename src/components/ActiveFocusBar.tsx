@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronUp,
   Flame,
   Hourglass,
@@ -35,6 +36,8 @@ interface ActiveFocusBarProps {
   onStart: () => void;
   onPause: () => void;
   onStop: () => Promise<void> | void;
+  onCompleteItem?: () => Promise<void> | void;
+  canCompleteItem?: boolean;
   onDiscard: () => void;
   onSkipPomodoroPhase: () => void;
   onOpenTimerTab: () => void;
@@ -60,6 +63,8 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
   onStart,
   onPause,
   onStop,
+  onCompleteItem,
+  canCompleteItem = false,
   onDiscard,
   onSkipPomodoroPhase,
   onOpenTimerTab,
@@ -430,6 +435,19 @@ export const ActiveFocusBar: React.FC<ActiveFocusBarProps> = ({
               >
                 <Square className="w-3 h-3 fill-current" aria-hidden="true" />
                 <span>{isSaving ? 'Logging...' : 'Stop & Log'}</span>
+              </button>
+            )}
+
+            {!isBreakPhase && activeItem && canCompleteItem && onCompleteItem && (
+              <button
+                type="button"
+                onClick={onCompleteItem}
+                disabled={isSaving}
+                title="Log elapsed time and mark item completed"
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 text-xs font-medium whitespace-nowrap transition-colors"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Done</span>
               </button>
             )}
 

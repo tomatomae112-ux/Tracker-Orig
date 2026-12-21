@@ -1,89 +1,76 @@
 import React, { useRef, useState } from 'react';
 import {
-  Calendar,
   CheckCircle2,
-  Download,
-  Flame,
   FolderOpen,
   FolderSync,
   HardDrive,
-  LogOut,
   Moon,
-  RefreshCw,
   Sun,
   Timer,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { LocalFolderStateInfo } from '../services/localFolderStorage';
-import { GoogleCalendarItem, PomodoroSettings, ThemeMode } from '../types';
-import { GoogleSignInButton } from './GoogleSignInButton';
+import {
+  Habit,
+  PomodoroSettings,
+  ProcrastinationEntry,
+  ProjectFolder,
+  SessionRecord,
+  ThemeMode,
+} from '../types';
+import { ExcelExportPanel } from './ExcelExportPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   theme: ThemeMode;
   onChangeTheme: (theme: ThemeMode) => void;
-  isConnected: boolean;
-  userEmail: string | null;
-  isLoggingIn: boolean;
-  isLoadingCalendars: boolean;
-  calendarLoadError: string | null;
-  calendars: GoogleCalendarItem[];
-  selectedCalendarId: string;
-  habitsCalendarId: string;
-  autoLogSessionsToCalendar: boolean;
   pomodoroSettings: PomodoroSettings;
-  isOnline: boolean;
   localFolderState: LocalFolderStateInfo;
   isLocalFolderBusy: boolean;
   localFolderMessage: { type: 'success' | 'error'; text: string } | null;
+  folders: ProjectFolder[];
+  habits: Habit[];
+  procrastinations: ProcrastinationEntry[];
+  sessions: SessionRecord[];
+  categories: string[];
+  onAddCategory: (name: string) => void;
+  onRemoveCategory: (name: string) => void;
+  onOpenAddProcrastination: () => void;
   onConnectDocumentsFolder: () => Promise<void>;
   onSyncDocumentsFolderNow: () => Promise<void>;
   onRestoreDocumentsFolder: () => Promise<void>;
   onDisconnectDocumentsFolder: () => Promise<void>;
   onExportBackupFile: () => void;
   onImportBackupFile: (file: File) => Promise<void>;
-  onSignIn: () => void;
-  onSignOut: () => void;
-  onSelectCalendar: (calendarId: string) => void;
-  onSelectHabitsCalendar: (calendarId: string) => void;
-  onToggleAutoLogSessions: (enabled: boolean) => void;
   onUpdatePomodoroSettings: (settings: PomodoroSettings) => void;
-  onRefreshCalendars: () => void;
+  onNotify?: (type: 'success' | 'info' | 'error', title: string, detail: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onChangeTheme,
-  isConnected,
-  userEmail,
-  isLoggingIn,
-  isLoadingCalendars,
-  calendarLoadError,
-  calendars,
-  selectedCalendarId,
-  habitsCalendarId,
-  autoLogSessionsToCalendar,
   pomodoroSettings,
-  isOnline,
   localFolderState,
   isLocalFolderBusy,
   localFolderMessage,
+  folders,
+  habits,
+  procrastinations,
+  sessions,
+  categories,
+  onAddCategory,
+  onRemoveCategory,
+  onOpenAddProcrastination,
   onConnectDocumentsFolder,
   onSyncDocumentsFolderNow,
   onRestoreDocumentsFolder,
   onDisconnectDocumentsFolder,
   onExportBackupFile,
   onImportBackupFile,
-  onSignIn,
-  onSignOut,
-  onSelectCalendar,
-  onSelectHabitsCalendar,
-  onToggleAutoLogSessions,
   onUpdatePomodoroSettings,
-  onRefreshCalendars,
+  onNotify,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmRestore, setConfirmRestore] = useState(false);
 
   const formattedLastSync = localFolderState.lastSyncedAt
@@ -96,27 +83,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     : null;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6 pb-8">
       {/* Header */}
       <div>
         <h1 className="text-xl font-semibold text-slate-900 dark:text-white">
-          Settings
+          Settings &amp; Excel Export
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Offline storage, Documents/Cadence sync, Google Calendars, timer defaults, and appearance
+          Candence_Logger Excel export, local JSON backups, independent categories, offline storage, timer defaults, and appearance
         </p>
       </div>
+
+      {/* Excel Export, JSON Backup & Category Manager */}
+      <ExcelExportPanel
+        folders={folders}
+        habits={habits}
+        procrastinations={procrastinations}
+        sessions={sessions}
+        categories={categories}
+        onAddCategory={onAddCategory}
+        onRemoveCategory={onRemoveCategory}
+        onDownloadJsonBackup={onExportBackupFile}
+        onRestoreJsonBackup={(file) => {
+          void onImportBackupFile(file);
+        }}
+        onOpenAddProcrastination={onOpenAddProcrastination}
+        onNotify={onNotify}
+      />
 
       {/* Offline Storage & Dedicated Documents/Cadence Folder */}
       <section className="bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.07] rounded-xl overflow-hidden">
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <HardDrive className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Offline Storage &amp; Documents Folder
-              </h2>
-            </div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Device Storage &amp; Documents Folder Sync
+            </h2>
           </div>
 
           <div className="flex items-center gap-2">
@@ -134,19 +136,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ? 'Documents/Cadence Active'
                 : localFolderState.status === 'needs-permission'
                   ? 'Permission Needed'
-                  : localFolderState.isSupported
-                    ? 'Browser Offline Active'
-                    : 'Browser Offline Active'}
+                  : '100% Offline Active'}
             </span>
           </div>
         </div>
 
         <div className="p-4 sm:p-6 space-y-4">
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Cadence works completely offline using cached app files and local browser storage.
+            All data is permanently stored on this device via IndexedDB and localStorage — zero internet or login required.
             {localFolderState.isSupported
-              ? ' You can also link your Documents folder to automatically save a separate "Cadence" subfolder with readable JSON backups and a README.'
-              : ' Export or restore a JSON backup file anytime to save a copy inside your device Documents or Files app.'}
+              ? ' You can also link a Documents folder to auto-mirror readable JSON backups into a Cadence subfolder.'
+              : ' Use Export JSON Backup above anytime to copy backups to your device Files app.'}
           </p>
 
           {localFolderState.isSupported && (
@@ -163,12 +163,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                     {localFolderState.status === 'connected'
-                      ? `Automatically creates a separate "Cadence" subfolder containing README.txt, cadence-workspace.json, tasks.json, habits.json, sessions.json, and countdowns.json.${
+                      ? `Saves tasks.json, habits.json, sessions.json, countdowns.json, procrastinations.json, calendar.json, and cadence-workspace.json.${
                           formattedLastSync ? ` Last synced ${formattedLastSync}.` : ''
                         }`
                       : localFolderState.status === 'needs-permission'
-                        ? 'Your browser requires permission approval after reload to resume auto-writing into your Documents/Cadence folder.'
-                        : 'Opens your OS Documents directory so Cadence can create a dedicated "Cadence" subfolder for your data.'}
+                        ? 'Grant folder permission to resume auto-saving to your Documents/Cadence subfolder.'
+                        : 'Select your Documents directory to create a dedicated offline backup folder.'}
                   </p>
                 </div>
               </div>
@@ -183,9 +183,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                     <span>
-                      {isLocalFolderBusy
-                        ? 'Creating Folder...'
-                        : 'Select Documents & Create Cadence Folder'}
+                      {isLocalFolderBusy ? 'Creating Folder...' : 'Link Documents Folder'}
                     </span>
                   </button>
                 ) : (
@@ -264,45 +262,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
 
-          {/* Portable Backup Export / Import (Desktop, Tablet & Mobile friendly) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Portable workspace backup (save to Files / Documents on mobile or tablet):
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onExportBackupFile}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/[0.1] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.05] transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Backup</span>
-              </button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) {
-                    await onImportBackupFile(file);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/[0.1] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.05] transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Import Backup</span>
-              </button>
-            </div>
-          </div>
-
           {localFolderMessage && (
             <p
               className={`text-xs flex items-center gap-1.5 ${
@@ -316,148 +275,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
               <span>{localFolderMessage.text}</span>
             </p>
-          )}
-        </div>
-      </section>
-
-      {/* Google Account & Calendar Routing */}
-      <section className="bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.07] rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <Calendar className="w-4 h-4 text-blue-500" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Google Account &amp; Calendar Sync
-            </h2>
-          </div>
-
-          {isConnected && (
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onRefreshCalendars}
-                disabled={isLoadingCalendars || !isOnline}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${isLoadingCalendars ? 'animate-spin' : ''}`}
-                />
-                <span>Refresh</span>
-              </button>
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              >
-                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Sign out</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="p-4 sm:p-6 space-y-6">
-          {!isConnected ? (
-            <div className="space-y-4">
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Sign in with Google to configure dedicated calendars for Focus Sessions and Habits,
-                and keep Google Tasks synced when online.
-              </p>
-              <GoogleSignInButton
-                onClick={onSignIn}
-                disabled={isLoggingIn || !isOnline}
-                label={
-                  !isOnline
-                    ? 'Offline — Sign in when online'
-                    : isLoggingIn
-                      ? 'Connecting...'
-                      : userEmail
-                        ? 'Reconnect Google Account'
-                        : 'Sign in with Google'
-                }
-              />
-            </div>
-          ) : (
-            <div className="space-y-5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connected as{' '}
-                <span className="font-medium text-slate-900 dark:text-slate-100">
-                  {userEmail}
-                </span>
-              </p>
-
-              {/* Time Tracked Calendar */}
-              <div>
-                <label
-                  htmlFor="settings-time-calendar"
-                  className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5"
-                >
-                  Time Tracked Calendar (Finished Focus Sessions)
-                </label>
-                <select
-                  id="settings-time-calendar"
-                  value={selectedCalendarId}
-                  onChange={(e) => onSelectCalendar(e.target.value)}
-                  disabled={calendars.length === 0}
-                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
-                >
-                  {calendars.length === 0 ? (
-                    <option value="primary">Primary calendar</option>
-                  ) : (
-                    calendars.map((cal) => (
-                      <option key={cal.id} value={cal.id}>
-                        {cal.primary ? `${cal.summary} (Primary)` : cal.summary}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  Destination calendar for logged focus sessions.
-                </p>
-
-                <label className="mt-3 inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoLogSessionsToCalendar}
-                    onChange={(e) => onToggleAutoLogSessions(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                  />
-                  <span>Automatically log finished timer sessions to Google Calendar</span>
-                </label>
-              </div>
-
-              {/* Dedicated Habits Google Calendar */}
-              <div className="pt-4 border-t border-slate-200/80 dark:border-white/[0.07]">
-                <label
-                  htmlFor="settings-habits-calendar"
-                  className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5"
-                >
-                  <Flame className="w-4 h-4 text-emerald-500" aria-hidden="true" />
-                  <span>Habits Calendar (Dedicated Google Calendar for Habits)</span>
-                </label>
-                <select
-                  id="settings-habits-calendar"
-                  value={habitsCalendarId}
-                  onChange={(e) => onSelectHabitsCalendar(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
-                >
-                  <option value="none">Local only (do not sync habits to Google Calendar)</option>
-                  {calendars.map((cal) => (
-                    <option key={cal.id} value={cal.id}>
-                      {cal.primary ? `${cal.summary} (Primary)` : cal.summary}
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  Separate from your Time Tracked calendar. Syncs completed daily habits to Calendar.
-                </p>
-              </div>
-
-              {calendarLoadError && (
-                <p className="text-xs text-rose-600 dark:text-rose-400">
-                  {calendarLoadError}
-                </p>
-              )}
-            </div>
           )}
         </div>
       </section>
@@ -608,3 +425,4 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     </div>
   );
 };
+

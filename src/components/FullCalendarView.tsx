@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import {
   CalendarViewMode,
-  GoogleCalendarItem,
   Habit,
   ProjectFolder,
   ProjectTask,
@@ -34,21 +33,23 @@ import {
 } from '../utils/time';
 import { HabitCircleGlyph } from './QuickHabitsCard';
 
+interface LocalCalendarDef {
+  id: string;
+  summary: string;
+  backgroundColor?: string;
+}
+
 interface FullCalendarViewProps {
-  calendars: GoogleCalendarItem[];
+  calendars: LocalCalendarDef[];
   hiddenCalendarIds: Record<string, boolean>;
   events: UpcomingCalendarEvent[];
   folders: ProjectFolder[];
   habits?: Habit[];
   viewMode: CalendarViewMode;
   anchorDate: Date;
-  isGoogleConnected: boolean;
-  isLoadingEvents: boolean;
-  isOnline: boolean;
   onChangeViewMode: (mode: CalendarViewMode) => void;
   onChangeAnchorDate: (date: Date) => void;
   onToggleCalendarVisibility: (calendarId: string) => void;
-  onRefreshEvents: () => void;
   onSelectEvent: (event: UpcomingCalendarEvent) => void;
   onCreateFromSlot: (slotDate: Date) => void;
   onSelectTaskForFocus: (task: ProjectTask, folderTitle: string) => void;
@@ -100,13 +101,9 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
   habits = [],
   viewMode,
   anchorDate,
-  isGoogleConnected,
-  isLoadingEvents,
-  isOnline,
   onChangeViewMode,
   onChangeAnchorDate,
   onToggleCalendarVisibility,
-  onRefreshEvents,
   onSelectEvent,
   onCreateFromSlot,
   onSelectTaskForFocus,
@@ -143,10 +140,11 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
     for (const folder of folders) {
       for (const t of folder.tasks) {
         tById.set(t.id, t);
-        if (!t.due || t.status === 'completed' || t.deletedAt) continue;
-        const list = tMap.get(t.due) || [];
+        const scheduleYmd = t.plannedDate || t.due;
+        if (!scheduleYmd || t.status === 'completed' || t.deletedAt) continue;
+        const list = tMap.get(scheduleYmd) || [];
         list.push({ task: t, folderTitle: folder.title });
-        tMap.set(t.due, list);
+        tMap.set(scheduleYmd, list);
       }
     }
 
@@ -417,19 +415,6 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               <span>New Event</span>
             </button>
 
-            {isGoogleConnected && (
-              <button
-                type="button"
-                onClick={onRefreshEvents}
-                disabled={isLoadingEvents || !isOnline}
-                aria-label="Refresh Google Calendar events"
-                className="p-2 rounded-lg border border-slate-200 dark:border-white/[0.09] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.05] disabled:opacity-50 transition-colors"
-              >
-                <RefreshCw
-                  className={`w-4 h-4 ${isLoadingEvents ? 'animate-spin' : ''}`}
-                />
-              </button>
-            )}
           </div>
         </div>
 
@@ -475,12 +460,19 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
         )}
       </div>
 
-      {!isGoogleConnected && visibleEvents.length === 0 && (
-        <div className="bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.07] rounded-xl px-6 py-8 text-center">
-          <CalendarIcon className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto" />
-          <p className="mt-2.5 text-sm font-medium text-slate-800 dark:text-slate-200">
-            Connect Google to view your calendars
-          </p>
+      {visibleEvents.length === 0 && (
+        <div className="bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.07] rounded-xl px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
+            <CalendarIcon className="w-4 h-4 text-blue-500 shrink-0" />
+            <span>Offline local calendar — click any slot or New Event to schedule blocks.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onCreateFromSlot(new Date())}
+            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            + Add Event
+          </button>
         </div>
       )}
 

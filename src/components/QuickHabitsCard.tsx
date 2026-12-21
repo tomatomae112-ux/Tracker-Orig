@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, Flame, Plus, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Flame, Play, Plus, X } from 'lucide-react';
+import { HabitLogModal, HabitLogSavePayload } from './HabitLogModal';
 import {
   Habit,
   HabitColor,
@@ -32,6 +33,8 @@ import {
 
 export interface HabitCreatePayload {
   title: string;
+  category?: string;
+  tags?: string[];
   accent: HabitColor;
   icon?: string;
   frequency: HabitFrequency;
@@ -40,6 +43,7 @@ export interface HabitCreatePayload {
   specificDates?: string[];
   timeOfDay?: HabitTimeOfDay;
   scheduledTime?: string;
+  endTime?: string;
   routineSlots?: HabitRoutineSlot[];
   habitType?: HabitType;
   targetValue?: number;
@@ -52,7 +56,10 @@ interface QuickHabitsCardProps {
   onToggleHabitToday: (habitId: string, ymd: string) => void;
   onToggleHabitSlot?: (habitId: string, ymd: string, slotId: string) => void;
   onLogHabitValue: (habitId: string, ymd: string, value: number) => void;
+  onLogHabitEntry?: (habitId: string, ymd: string, payload: HabitLogSavePayload) => void;
+  onClearHabitEntry?: (habitId: string, ymd: string) => void;
   onQuickAddHabit: (input: HabitCreatePayload) => void;
+  onStartHabitTimer?: (habit: Habit) => void;
   onOpenHabitsTab: () => void;
 }
 
@@ -134,7 +141,10 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
   onToggleHabitToday,
   onToggleHabitSlot,
   onLogHabitValue,
+  onLogHabitEntry,
+  onClearHabitEntry,
   onQuickAddHabit,
+  onStartHabitTimer,
   onOpenHabitsTab,
 }) => {
   const [showAdd, setShowAdd] = useState(false);
@@ -144,8 +154,7 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
   const [newTarget, setNewTarget] = useState('8');
   const [newUnit, setNewUnit] = useState('hours');
 
-  const [loggingHabitId, setLoggingHabitId] = useState<string | null>(null);
-  const [logInputValue, setLogInputValue] = useState('');
+  const [modalHabit, setModalHabit] = useState<Habit | null>(null);
 
   const todayYmd = getLocalTodayYmd();
   const scheduledToday = habits.filter((h) => isHabitScheduledOnDate(h, todayYmd));
@@ -314,7 +323,6 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
             const dayInfo = getHabitDayStatus(habit, todayYmd);
             const streaks = getHabitStreaks(habit);
             const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
-            const isLogging = loggingHabitId === habit.id;
             const slots = !isMeasurable && habit.routineSlots ? habit.routineSlots : [];
             const hasMultiSlots = slots.length > 1;
             const isScheduledToday = isHabitScheduledOnDate(habit, todayYmd);
@@ -336,12 +344,7 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
                     type="button"
                     onClick={() => {
                       if (isMeasurable) {
-                        if (isLogging) {
-                          setLoggingHabitId(null);
-                        } else {
-                          setLoggingHabitId(habit.id);
-                          setLogInputValue(String(dayInfo.value || ''));
-                        }
+                        setModalHabit(habit);
                       } else {
                         onToggleHabitToday(habit.id, todayYmd);
                       }
@@ -403,11 +406,47 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
                             {completedClock ? ` · Done ${completedClock}` : ''}
                           </>
                         )}
+                        {(dayInfo.entry?.startTime || dayInfo.entry?.endTime || dayInfo.entry?.durationMin) && (
+                          <span className="ml-1.5 font-mono text-[10px] text-blue-600 dark:text-blue-400">
+                            · {dayInfo.entry?.startDate && dayInfo.entry.startDate !== todayYmd
+                              ? `${dayInfo.entry.startDate.slice(5)} `
+                              : ''}
+                            {dayInfo.entry?.startTime || '--:--'}
+                            {dayInfo.entry?.endTime
+                              ? `–${
+                                  dayInfo.entry?.endDate && dayInfo.entry.endDate !== dayInfo.entry.startDate && dayInfo.entry?.startDate && dayInfo.entry.startDate !== todayYmd
+                                    ? `${dayInfo.entry.endDate.slice(5)} `
+                                    : ''
+                                }${dayInfo.entry.endTime}`
+                              : ''}
+                            {dayInfo.entry?.durationMin ? ` (${dayInfo.entry.durationMin}m)` : ''}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setModalHabit(habit)}
+                      title={`Log progress & times for ${habit.title}`}
+                      aria-label={`Log progress and times for ${habit.title}`}
+                      className="p-1.5 rounded-md text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors"
+                    >
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    {onStartHabitTimer && (
+                      <button
+                        type="button"
+                        onClick={() => onStartHabitTimer(habit)}
+                        title={`Start timer for ${habit.title}`}
+                        aria-label={`Start timer for ${habit.title}`}
+                        className="p-1.5 rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                      </button>
+                    )}
                     <div className="hidden sm:flex items-center gap-1" aria-label="This week">
                       {weekDays.map((wd) => {
                         const st = getHabitDayStatus(habit, wd.ymd).status;
@@ -505,48 +544,6 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
                   </div>
                 )}
 
-                {isMeasurable && isLogging && (
-                  <div className="pl-8 flex flex-wrap items-center gap-1.5 pt-1">
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={logInputValue}
-                      onChange={(e) => setLogInputValue(e.target.value)}
-                      placeholder={`0–${dayInfo.target}`}
-                      className="w-20 min-h-[34px] px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#111318] text-slate-900 dark:text-white tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = Math.max(0, Number(logInputValue) || 0);
-                        onLogHabitValue(habit.id, todayYmd, val);
-                        setLoggingHabitId(null);
-                      }}
-                      className="min-h-[34px] px-3 py-1 rounded-lg bg-blue-600 text-white text-xs font-medium"
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onLogHabitValue(habit.id, todayYmd, dayInfo.target);
-                        setLoggingHabitId(null);
-                      }}
-                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 text-xs font-medium"
-                    >
-                      100%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLoggingHabitId(null)}
-                      aria-label="Close quick log"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
               </div>
             );
           })}
@@ -555,12 +552,30 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
 
       {habitsCalendarLabel && (
         <div className="px-5 py-2.5 border-t border-slate-100 dark:border-white/[0.05] text-[11px] text-slate-500 dark:text-slate-400">
-          Syncing 100% completions to{' '}
-          <span className="font-medium text-slate-700 dark:text-slate-200">
-            {habitsCalendarLabel}
-          </span>
+          Saved automatically on-device ({habitsCalendarLabel}).
         </div>
       )}
+
+      <HabitLogModal
+        habit={modalHabit}
+        ymd={todayYmd}
+        onSave={(habitId, ymd, payload) => {
+          if (onLogHabitEntry) {
+            onLogHabitEntry(habitId, ymd, payload);
+          } else if (typeof payload.value === 'number') {
+            onLogHabitValue(habitId, ymd, payload.value);
+          } else {
+            onToggleHabitToday(habitId, ymd);
+          }
+        }}
+        onClear={
+          onClearHabitEntry
+            ? onClearHabitEntry
+            : (habitId, ymd) => onLogHabitValue(habitId, ymd, 0)
+        }
+        onStartTimer={onStartHabitTimer}
+        onClose={() => setModalHabit(null)}
+      />
     </section>
   );
 };

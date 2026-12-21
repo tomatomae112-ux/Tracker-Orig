@@ -63,25 +63,23 @@ import {
   useEscapeKey,
 } from '../utils/time';
 import { ConfirmModal } from './ConfirmModal';
+import { HabitLogModal, HabitLogSavePayload } from './HabitLogModal';
 import { HabitCircleGlyph, HabitCreatePayload } from './QuickHabitsCard';
 
 interface HabitsViewProps {
   habits: Habit[];
   folders: ProjectFolder[];
-  habitsCalendarId: string;
-  habitsCalendarLabel: string | null;
-  isGoogleConnected: boolean;
-  isOnline: boolean;
-  isSyncingHabits: boolean;
+  categories?: string[];
   onToggleHabitDate: (habitId: string, ymd: string) => void;
   onToggleHabitSlot: (habitId: string, ymd: string, slotId: string) => void;
   onLogHabitValue: (habitId: string, ymd: string, value: number) => void;
+  onLogHabitEntry?: (habitId: string, ymd: string, payload: HabitLogSavePayload) => void;
+  onClearHabitEntry?: (habitId: string, ymd: string) => void;
   onToggleTaskComplete: (task: ProjectTask) => Promise<void>;
   onSelectFocusItem: (item: FocusItem, autoStart?: boolean) => void;
   onCreateHabit: (input: HabitCreatePayload) => void;
   onUpdateHabit: (habitId: string, updates: HabitCreatePayload) => void;
   onDeleteHabit: (habitId: string) => void;
-  onSyncPendingHabits: () => void;
   onOpenSettings: () => void;
   subView?: 'all' | 'board' | 'matrix';
   onChangeSubView?: (view: 'all' | 'board' | 'matrix') => void;
@@ -189,20 +187,17 @@ function buildMonthCalendarGrid(year: number, month1to12: number): Array<string 
 export const HabitsView: React.FC<HabitsViewProps> = ({
   habits,
   folders,
-  habitsCalendarId,
-  habitsCalendarLabel,
-  isGoogleConnected,
-  isOnline,
-  isSyncingHabits,
+  categories = ['Health', 'Work', 'Study', 'Personal', 'Finance', 'Errands', 'Creative', 'Admin'],
   onToggleHabitDate,
   onToggleHabitSlot,
   onLogHabitValue,
+  onLogHabitEntry,
+  onClearHabitEntry,
   onToggleTaskComplete,
   onSelectFocusItem,
   onCreateHabit,
   onUpdateHabit,
   onDeleteHabit,
-  onSyncPendingHabits,
   onOpenSettings,
   subView,
   onChangeSubView,
@@ -222,6 +217,9 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
   const [showForm, setShowForm] = useState(false);
   const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
   const [formTitle, setFormTitle] = useState('');
+  const [formCategory, setFormCategory] = useState(categories[0] || 'Health');
+  const [formTags, setFormTags] = useState('');
+  const [formEndTime, setFormEndTime] = useState('');
   const [formAccent, setFormAccent] = useState<HabitColor>('emerald');
   const [formIcon, setFormIcon] = useState<string>('sparkles');
   const [formFreq, setFormFreq] = useState<HabitFrequency>('daily');
@@ -262,7 +260,6 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
 
   // Measurable & Multi-Slot logger popovers
   const [measureTarget, setMeasureTarget] = useState<{ habit: Habit; ymd: string } | null>(null);
-  const [measureInput, setMeasureInput] = useState('');
   const [slotTarget, setSlotTarget] = useState<{ habit: Habit; ymd: string } | null>(null);
 
   useEscapeKey(showForm, () => {
@@ -529,6 +526,9 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
     setFormOccurrenceMode('single');
     setFormTimeOfDay('anytime');
     setFormScheduledTime('');
+    setFormEndTime('');
+    setFormCategory(categories[0] || 'Health');
+    setFormTags('');
     setFormRoutineSlots([
       { id: `slot-${generateId()}`, label: 'Daytime Routine', timeOfDay: 'afternoon', scheduledTime: '10:00' },
       { id: `slot-${generateId()}`, label: 'Nighttime Routine', timeOfDay: 'night', scheduledTime: '21:30' },
@@ -542,6 +542,9 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
   const openEditForm = (habit: Habit) => {
     setEditingHabitId(habit.id);
     setFormTitle(habit.title);
+    setFormCategory(habit.category || categories[0] || 'Health');
+    setFormTags((habit.tags || []).join(', '));
+    setFormEndTime(habit.endTime || '');
     setFormAccent(habit.accent);
     setFormIcon(habit.icon || 'sparkles');
     setFormFreq(habit.frequency);
@@ -605,6 +608,11 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
 
     const payload: HabitCreatePayload = {
       title: trimmed,
+      category: formCategory.trim() || 'Health',
+      tags: formTags
+        .split(/[\s,]+/)
+        .map((t) => t.replace(/^#/, '').trim().toLowerCase())
+        .filter(Boolean),
       accent: formAccent,
       icon: formIcon,
       frequency: formFreq,
@@ -616,6 +624,10 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
       scheduledTime:
         formOccurrenceMode === 'single' && formScheduledTime.trim()
           ? formScheduledTime.trim()
+          : undefined,
+      endTime:
+        formOccurrenceMode === 'single' && formEndTime.trim()
+          ? formEndTime.trim()
           : undefined,
       routineSlots: cleanedSlots && cleanedSlots.length > 0 ? cleanedSlots : undefined,
       habitType: formType,
@@ -637,9 +649,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
   const handleDayCellClick = (habit: Habit, ymd: string) => {
     const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
     if (isMeasurable) {
-      const dayStatus = getHabitDayStatus(habit, ymd);
       setMeasureTarget({ habit, ymd });
-      setMeasureInput(dayStatus.value > 0 ? String(dayStatus.value) : '');
       return;
     }
     if (habit.routineSlots && habit.routineSlots.length > 1) {
@@ -702,19 +712,15 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
             {habits.length}
           </p>
           <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="truncate">
-              {habitsCalendarId === 'none'
-                ? 'Local only'
-                : `Calendar: ${habitsCalendarLabel || 'Not selected'}`}
-            </span>
+            <span className="truncate">Stored offline locally</span>
             <button
               type="button"
               onClick={onOpenSettings}
-              aria-label="Configure Habits Calendar in Settings"
+              aria-label="Open Excel Export & Categories in Settings"
               className="inline-flex items-center gap-1 text-blue-500 hover:underline shrink-0"
             >
               <Settings className="w-3 h-3" />
-              <span>Calendar</span>
+              <span>Export</span>
             </button>
           </div>
         </div>
@@ -752,22 +758,6 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {isGoogleConnected &&
-            habitsCalendarId !== 'none' &&
-            summary.unsyncedCount > 0 && (
-              <button
-                type="button"
-                onClick={onSyncPendingHabits}
-                disabled={isSyncingHabits || !isOnline}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${isSyncingHabits ? 'animate-spin' : ''}`}
-                />
-                <span>Sync ({summary.unsyncedCount})</span>
-              </button>
-            )}
-
           <button
             type="button"
             onClick={openCreateForm}
@@ -1106,9 +1096,9 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                     <option value="night">Nighttime</option>
                   </select>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <label className="text-xs text-slate-500 dark:text-slate-400">
-                    Exact time (optional):
+                    Start (24h):
                   </label>
                   <input
                     type="time"
@@ -1116,6 +1106,48 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                     onChange={(e) => setFormScheduledTime(e.target.value)}
                     className="min-h-[34px] px-2.5 py-1 text-xs rounded-lg bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-200"
                   />
+                  <label className="text-xs text-slate-500 dark:text-slate-400 ml-1">
+                    End:
+                  </label>
+                  <input
+                    type="time"
+                    value={formEndTime}
+                    onChange={(e) => setFormEndTime(e.target.value)}
+                    className="min-h-[34px] px-2.5 py-1 text-xs rounded-lg bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-200"
+                  />
+                </div>
+                <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      Excel Category:
+                    </label>
+                    <select
+                      value={formCategory}
+                      onChange={(e) => setFormCategory(e.target.value)}
+                      className="flex-1 min-h-[34px] px-2.5 py-1 text-xs rounded-lg bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-200"
+                    >
+                      {categories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                      {!categories.includes(formCategory) && formCategory && (
+                        <option value={formCategory}>{formCategory}</option>
+                      )}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      Tags:
+                    </label>
+                    <input
+                      type="text"
+                      value={formTags}
+                      onChange={(e) => setFormTags(e.target.value)}
+                      placeholder="morning, wellness"
+                      className="flex-1 min-h-[34px] px-2.5 py-1 text-xs rounded-lg bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1637,7 +1669,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
             <div className="overflow-x-auto">
               <div className="min-w-[680px]">
                 {/* Matrix Header */}
-                <div className="grid grid-cols-[minmax(190px,2fr)_80px_repeat(7,minmax(44px,1fr))_96px] items-center px-5 py-2.5 border-b border-slate-200/80 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#1D212B]/65 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <div className="grid grid-cols-[minmax(190px,2fr)_80px_repeat(7,minmax(44px,1fr))_120px] items-center px-5 py-2.5 border-b border-slate-200/80 dark:border-white/[0.07] bg-slate-50/70 dark:bg-[#1D212B]/65 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   <div>Habit</div>
                   <div className="text-center">Streak</div>
                   {weekDays.map((wd) => {
@@ -1676,7 +1708,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
 
                     return (
                       <div key={habit.id}>
-                        <div className="grid grid-cols-[minmax(190px,2fr)_80px_repeat(7,minmax(44px,1fr))_96px] items-center min-h-[54px] px-5 py-3.5 hover:bg-slate-50/70 dark:hover:bg-white/[0.025] transition-colors">
+                        <div className="grid grid-cols-[minmax(190px,2fr)_80px_repeat(7,minmax(44px,1fr))_120px] items-center min-h-[54px] px-5 py-3.5 hover:bg-slate-50/70 dark:hover:bg-white/[0.025] transition-colors">
                           <div className="min-w-0 pr-3">
                             <div className="flex items-center gap-2">
                               <HabitIconGlyph
@@ -1690,8 +1722,32 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                             </div>
                             <p className="mt-0.5 pl-6 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {isMeasurable
-                                ? `Target: ${habit.targetValue} ${habit.unit || ''} · ${formatHabitScheduleLabel(habit)}`
+                                ? `Actual ${todayStatus.value} / Target ${habit.targetValue} ${habit.unit || ''} · ${formatHabitScheduleLabel(habit)}`
                                 : formatHabitScheduleLabel(habit)}
+                              {(todayStatus.entry?.startTime ||
+                                todayStatus.entry?.endTime ||
+                                todayStatus.entry?.durationMin) && (
+                                <span className="ml-1.5 font-mono text-[10px] text-blue-600 dark:text-blue-400">
+                                  · {todayStatus.entry?.startDate &&
+                                  todayStatus.entry.startDate !== todayYmd
+                                    ? `${todayStatus.entry.startDate.slice(5)} `
+                                    : 'Today '}
+                                  {todayStatus.entry?.startTime || '--:--'}
+                                  {todayStatus.entry?.endTime
+                                    ? `–${
+                                        todayStatus.entry?.startDate &&
+                                        todayStatus.entry.startDate !== todayYmd &&
+                                        (todayStatus.entry.endDate || todayYmd) !==
+                                          todayStatus.entry.startDate
+                                          ? `${(todayStatus.entry.endDate || todayYmd).slice(5)} `
+                                          : ''
+                                      }${todayStatus.entry.endTime}`
+                                    : ''}
+                                  {todayStatus.entry?.durationMin
+                                    ? ` (${todayStatus.entry.durationMin}m)`
+                                    : ''}
+                                </span>
+                              )}
                             </p>
                           </div>
 
@@ -1774,7 +1830,29 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                             );
                           })}
 
-                          <div className="flex items-center justify-end gap-1">
+                          <div className="flex items-center justify-end gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectFocusItem(
+                                  {
+                                    id: `habit:${habit.id}`,
+                                    title: habit.title,
+                                    projectLabel: 'Habits',
+                                    source: 'habit',
+                                    habitId: habit.id,
+                                    category: habit.category || 'Health',
+                                    tags: habit.tags,
+                                  },
+                                  true,
+                                )
+                              }
+                              title={`Start timer for ${habit.title}`}
+                              aria-label={`Start timer for ${habit.title}`}
+                              className="p-2 rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 transition-colors"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                            </button>
                             <button
                               type="button"
                               onClick={() =>
@@ -2225,7 +2303,8 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
                         </h3>
                         {isMeasurable && (
                           <span className="text-xs text-slate-500 dark:text-slate-400">
-                            · {habit.targetValue} {habit.unit}
+                            · Today {getHabitDayStatus(habit, todayYmd).value}/{habit.targetValue}{' '}
+                            {habit.unit}
                           </span>
                         )}
                       </div>
@@ -2605,136 +2684,40 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
         </div>
       )}
 
-      {/* Measurable Habit Value Logger Modal */}
-      {measureTarget && (
-        <div
-          onClick={() => setMeasureTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="measure-habit-title"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-[#171A21] border border-slate-200/80 dark:border-white/[0.08] rounded-xl max-w-sm w-full overflow-hidden shadow-2xl"
-          >
-            <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between">
-              <div>
-                <h3
-                  id="measure-habit-title"
-                  className="text-sm font-semibold text-slate-900 dark:text-white"
-                >
-                  Log {measureTarget.habit.title}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {formatDayHeadingFromYmd(measureTarget.ymd)} · Target:{' '}
-                  {measureTarget.habit.targetValue} {measureTarget.habit.unit}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMeasureTarget(null);
-                }}
-                aria-label="Close logger"
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const val = Math.max(0, Number(measureInput) || 0);
-                onLogHabitValue(measureTarget.habit.id, measureTarget.ymd, val);
-                setMeasureTarget(null);
-              }}
-              className="p-5 space-y-4"
-            >
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Amount completed ({measureTarget.habit.unit || 'units'})
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  autoFocus
-                  value={measureInput}
-                  onChange={(e) => setMeasureInput(e.target.value)}
-                  placeholder="0"
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-[#111318] border border-slate-200 dark:border-white/[0.09] rounded-lg text-slate-900 dark:text-white tabular-nums focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const current = Number(measureInput) || 0;
-                    setMeasureInput(String(current + 0.5));
-                  }}
-                  className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-white/[0.09] text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
-                >
-                  +0.5
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const current = Number(measureInput) || 0;
-                    setMeasureInput(String(current + 1));
-                  }}
-                  className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-white/[0.09] text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
-                >
-                  +1
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMeasureInput(String(measureTarget.habit.targetValue || 1))
-                  }
-                  className="px-2.5 py-1.5 rounded-md border border-emerald-500/40 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
-                >
-                  100% ({measureTarget.habit.targetValue})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onLogHabitValue(measureTarget.habit.id, measureTarget.ymd, 0);
-                    setMeasureTarget(null);
-                  }}
-                  className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-white/[0.09] text-xs text-rose-500 hover:bg-rose-500/10"
-                >
-                  Clear (0)
-                </button>
-              </div>
-
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Logging less than {measureTarget.habit.targetValue} {measureTarget.habit.unit} marks
-                a partial dot and keeps it unfinished in Google Calendar.
-              </p>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setMeasureTarget(null)}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/[0.09] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[38px] px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors"
-                >
-                  Save Progress
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Measurable Habit Value + Per-Day Start/End Time Logger Modal */}
+      <HabitLogModal
+        habit={measureTarget?.habit || null}
+        ymd={measureTarget?.ymd || todayYmd}
+        onSave={(habitId, ymd, payload) => {
+          if (onLogHabitEntry) {
+            onLogHabitEntry(habitId, ymd, payload);
+          } else {
+            onLogHabitValue(habitId, ymd, payload.value ?? 0);
+          }
+        }}
+        onClear={(habitId, ymd) => {
+          if (onClearHabitEntry) {
+            onClearHabitEntry(habitId, ymd);
+          } else {
+            onLogHabitValue(habitId, ymd, 0);
+          }
+        }}
+        onStartTimer={(habit) =>
+          onSelectFocusItem(
+            {
+              id: `habit:${habit.id}`,
+              title: habit.title,
+              projectLabel: 'Habits',
+              source: 'habit',
+              habitId: habit.id,
+              category: habit.category || 'Health',
+              tags: habit.tags,
+            },
+            true,
+          )
+        }
+        onClose={() => setMeasureTarget(null)}
+      />
 
       {/* Delete Habit Confirmation Modal */}
       <ConfirmModal

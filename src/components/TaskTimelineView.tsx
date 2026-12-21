@@ -7,6 +7,7 @@ import {
   UpcomingCalendarEvent,
 } from '../types';
 import {
+  formatClockTime12h,
   formatDueYmd,
   formatTimeShort,
   getLocalOffsetYmd,
@@ -53,6 +54,8 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
   );
   const visibleEvents = events.filter((ev) => !hiddenCalendarIds[ev.calendarId]);
 
+  const getTaskScheduleDate = (task: ProjectTask) => task.plannedDate || task.due;
+
   const sections: Array<{
     key: string;
     label: string;
@@ -66,7 +69,10 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
       label: 'Overdue',
       dropDueYmd: todayYmd,
       accent: 'text-rose-500 dark:text-rose-400',
-      items: openTasks.filter(({ task }) => Boolean(task.due && task.due < todayYmd)),
+      items: openTasks.filter(({ task }) => {
+        const d = getTaskScheduleDate(task);
+        return Boolean(d && d < todayYmd);
+      }),
       dayEvents: [],
     },
     {
@@ -74,7 +80,7 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
       label: 'Today',
       dropDueYmd: todayYmd,
       accent: 'text-blue-500 dark:text-blue-400',
-      items: openTasks.filter(({ task }) => task.due === todayYmd),
+      items: openTasks.filter(({ task }) => getTaskScheduleDate(task) === todayYmd),
       dayEvents: visibleEvents.filter((ev) => getYmdFromIso(ev.start) === todayYmd),
     },
     {
@@ -82,7 +88,7 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
       label: 'Tomorrow',
       dropDueYmd: tomorrowYmd,
       accent: 'text-amber-500 dark:text-amber-400',
-      items: openTasks.filter(({ task }) => task.due === tomorrowYmd),
+      items: openTasks.filter(({ task }) => getTaskScheduleDate(task) === tomorrowYmd),
       dayEvents: visibleEvents.filter((ev) => getYmdFromIso(ev.start) === tomorrowYmd),
     },
     {
@@ -90,9 +96,10 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
       label: 'Later This Week (Days 2–7)',
       dropDueYmd: getLocalOffsetYmd(3),
       accent: 'text-indigo-500 dark:text-indigo-400',
-      items: openTasks.filter(
-        ({ task }) => Boolean(task.due && task.due > tomorrowYmd && task.due <= nextWeekYmd),
-      ),
+      items: openTasks.filter(({ task }) => {
+        const d = getTaskScheduleDate(task);
+        return Boolean(d && d > tomorrowYmd && d <= nextWeekYmd);
+      }),
       dayEvents: visibleEvents.filter((ev) => {
         const y = getYmdFromIso(ev.start);
         return Boolean(y && y > tomorrowYmd && y <= nextWeekYmd);
@@ -103,7 +110,10 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
       label: 'Later',
       dropDueYmd: getLocalOffsetYmd(14),
       accent: 'text-slate-500 dark:text-slate-300',
-      items: openTasks.filter(({ task }) => Boolean(task.due && task.due > nextWeekYmd)),
+      items: openTasks.filter(({ task }) => {
+        const d = getTaskScheduleDate(task);
+        return Boolean(d && d > nextWeekYmd);
+      }),
       dayEvents: [],
     },
     {
@@ -111,7 +121,7 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
       label: 'Unscheduled',
       dropDueYmd: undefined,
       accent: 'text-slate-400 dark:text-slate-500',
-      items: openTasks.filter(({ task }) => !task.due),
+      items: openTasks.filter(({ task }) => !getTaskScheduleDate(task)),
       dayEvents: [],
     },
   ];
@@ -244,7 +254,12 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
                           </p>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                             {projectTitle}
-                            {task.due ? ` · ${formatDueYmd(task.due)}` : ''}
+                            {task.plannedDate ? ` · Plan ${formatDueYmd(task.plannedDate)}` : ''}
+                            {task.plannedTime ? ` ${formatClockTime12h(task.plannedTime)}` : ''}
+                            {task.plannedDurationMin ? ` (${task.plannedDurationMin}m)` : ''}
+                            {task.due && task.due !== task.plannedDate
+                              ? ` · Due ${formatDueYmd(task.due)}`
+                              : ''}
                           </p>
                         </button>
                       </div>
@@ -292,6 +307,9 @@ export const TaskTimelineView: React.FC<TaskTimelineViewProps> = ({
                                     ? 'google-task'
                                     : 'custom-task',
                                 priority: task.priority,
+                                category: task.category,
+                                tags: task.tags,
+                                plannedDurationMin: task.plannedDurationMin,
                                 googleTaskListId:
                                   task.source === 'google' ? task.listId : undefined,
                                 googleTaskId:

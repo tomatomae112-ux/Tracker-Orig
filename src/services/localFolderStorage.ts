@@ -2,8 +2,10 @@ import {
   EventCountdown,
   FolderGroup,
   PomodoroSettings,
+  ProcrastinationEntry,
   ProjectFolder,
   ProjectTask,
+  RecordIdCounters,
   SessionRecord,
   ThemeMode,
   TimerMode,
@@ -11,6 +13,7 @@ import {
   EisenhowerQuadrant,
   KanbanStage,
   PriorityLevel,
+  UpcomingCalendarEvent,
 } from '../types';
 
 export interface GoogleTaskLocalMeta {
@@ -22,26 +25,30 @@ export interface GoogleTaskLocalMeta {
 
 export interface CadenceWorkspaceSnapshot {
   version: number;
-  app: 'Cadence';
+  app: 'Cadence' | 'Candence';
   exportedAt: string;
   theme: ThemeMode;
   folderGroups: FolderGroup[];
   projectOrder: string[];
   localFolders: ProjectFolder[];
-  cachedGoogleFolders: ProjectFolder[];
+  cachedGoogleFolders?: ProjectFolder[];
   trashedTasks: ProjectTask[];
   expandedFolderIds: Record<string, boolean>;
   habits: Habit[];
   countdowns: EventCountdown[];
   sessions: SessionRecord[];
+  calendarEvents?: UpcomingCalendarEvent[];
+  procrastinations?: ProcrastinationEntry[];
+  customCategories?: string[];
+  recordIdCounters?: RecordIdCounters;
   pomodoroSettings: PomodoroSettings;
   timerMode: TimerMode;
   countdownTargetSeconds: number;
-  autoLogSessionsToCalendar: boolean;
-  selectedCalendarId: string;
-  habitsCalendarId: string;
-  hiddenCalendarIds: Record<string, boolean>;
-  googleTaskMeta: Record<string, GoogleTaskLocalMeta>;
+  autoLogSessionsToCalendar?: boolean;
+  selectedCalendarId?: string;
+  habitsCalendarId?: string;
+  hiddenCalendarIds?: Record<string, boolean>;
+  googleTaskMeta?: Record<string, GoogleTaskLocalMeta>;
 }
 
 export type LocalFolderStatus =
@@ -265,6 +272,16 @@ async function writeWorkspaceFiles(
       'countdowns.json',
       JSON.stringify({ updatedAt: nowIso, countdowns: snapshot.countdowns }, null, 2),
     ),
+    writeTextFile(
+      appDir,
+      'procrastinations.json',
+      JSON.stringify({ updatedAt: nowIso, procrastinations: snapshot.procrastinations ?? [] }, null, 2),
+    ),
+    writeTextFile(
+      appDir,
+      'calendar.json',
+      JSON.stringify({ updatedAt: nowIso, calendarEvents: snapshot.calendarEvents ?? [] }, null, 2),
+    ),
   ]);
 
   await idbSet(STORE_META, LAST_SYNC_KEY, nowIso);
@@ -409,8 +426,12 @@ export async function restoreSnapshotFromLocalFolder(): Promise<CadenceWorkspace
   const file = await fileHandle.getFile();
   const raw = await file.text();
   const parsed = JSON.parse(raw) as Partial<CadenceWorkspaceSnapshot>;
-  if (!parsed || parsed.app !== 'Cadence' || !Array.isArray(parsed.localFolders)) {
-    throw new Error('The file cadence-workspace.json in this folder is not a valid Cadence backup.');
+  if (
+    !parsed ||
+    (parsed.app !== 'Cadence' && parsed.app !== 'Candence') ||
+    !Array.isArray(parsed.localFolders)
+  ) {
+    throw new Error('The file cadence-workspace.json in this folder is not a valid Candence backup.');
   }
   return parsed as CadenceWorkspaceSnapshot;
 }
@@ -441,8 +462,12 @@ export async function parseWorkspaceBackupFile(
 ): Promise<CadenceWorkspaceSnapshot> {
   const text = await file.text();
   const parsed = JSON.parse(text) as Partial<CadenceWorkspaceSnapshot>;
-  if (!parsed || parsed.app !== 'Cadence' || !Array.isArray(parsed.localFolders)) {
-    throw new Error('Selected file is not a valid Cadence workspace backup.');
+  if (
+    !parsed ||
+    (parsed.app !== 'Cadence' && parsed.app !== 'Candence') ||
+    !Array.isArray(parsed.localFolders)
+  ) {
+    throw new Error('Selected file is not a valid Candence workspace backup.');
   }
   return parsed as CadenceWorkspaceSnapshot;
 }

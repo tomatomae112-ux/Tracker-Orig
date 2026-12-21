@@ -3,28 +3,36 @@ import {
   Activity,
   Award,
   BarChart3,
+  CalendarClock,
   CheckCircle2,
   Clock,
+  FileSpreadsheet,
   Flame,
   FolderKanban,
   Minus,
+  Pencil,
+  Plus,
   RotateCcw,
   Timer,
+  Trash2,
   TrendingDown,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
-import { Habit, ProjectFolder, SessionRecord } from '../types';
+import { Habit, ProcrastinationEntry, ProjectFolder, SessionRecord } from '../types';
 import { HabitIconGlyph, getHabitColorHex } from '../utils/habitStyle';
 import {
   computeScientificHabitAnalytics,
   formatHoursMinutes,
   formatManilaDate,
   getHabitDayStatus,
+  getLocalOffsetYmd,
   getLocalTodayYmd,
   getManilaParts,
   isHabitScheduledOnDate,
   makeManilaDate,
   toLocalYmd,
+  toYmdDate,
 } from '../utils/time';
 
 type AnalyticsRange = 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -33,12 +41,22 @@ interface AnalyticsViewProps {
   sessions: SessionRecord[];
   folders: ProjectFolder[];
   habits: Habit[];
+  procrastinations?: ProcrastinationEntry[];
+  onAddProcrastination?: () => void;
+  onEditProcrastination?: (entry: ProcrastinationEntry) => void;
+  onDeleteProcrastination?: (id: string) => void;
+  onOpenExport?: () => void;
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   sessions,
   folders,
   habits,
+  procrastinations = [],
+  onAddProcrastination,
+  onEditProcrastination,
+  onDeleteProcrastination,
+  onOpenExport,
 }) => {
   const [range, setRange] = useState<AnalyticsRange>('weekly');
   const [hoveredBucket, setHoveredBucket] = useState<number | null>(null);
@@ -958,6 +976,509 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             )}
           </div>
         </div>
+      </section>
+
+      {/* Work Speed: Actual vs. Planned Duration */}
+      {(() => {
+        type SpeedItem = {
+          id: string;
+          title: string;
+          plannedMin: number;
+          actualMin: number;
+          varianceMin: number;
+          date: string;
+          sourceLabel: string;
+        };
+
+        const taskPlannedMap = new Map<string, { plannedMin: number; title: string }>();
+        const representedTaskIds = new Set<string>();
+        const items: SpeedItem[] = [];
+
+        for (const f of folders) {
+          for (const t of f.tasks) {
+            if (t.deletedAt) continue;
+            if (typeof t.plannedDurationMin === 'number' && t.plannedDurationMin > 0) {
+              taskPlannedMap.set(t.id, { plannedMin: t.plannedDurationMin, title: t.title });
+              taskPlannedMap.set(`${t.source}:${t.id}`, {
+                plannedMin: t.plannedDurationMin,
+                title: t.title,
+              });
+            }
+          }
+        }
+
+        for (const s of sessions) {
+          const matched = s.taskId ? taskPlannedMap.get(s.taskId) : undefined;
+          const planned =
+            typeof s.plannedDurationMin === 'number' && s.plannedDurationMin > 0
+              ? s.plannedDurationMin
+              : matched?.plannedMin || 0;
+          if (planned <= 0 || s.durationSeconds <= 0) continue;
+          const actual = Math.round((s.durationSeconds / 60) * 10) / 10;
+          representedTaskIds.add(s.taskId);
+          items.push({
+            id: s.id,
+            title: s.taskTitle,
+            plannedMin: Math.round(planned),
+            actualMin: actual,
+            varianceMin: Math.round((actual - planned) * 10) / 10,
+            date: toYmdDate(s.startTime || s.endTime),
+            sourceLabel: 'Timer',
+          });
+        }
+
+        for (const f of folders) {
+          for (const t of f.tasks) {
+            if (t.deletedAt) continue;
+            if (
+              representedTaskIds.has(t.id) ||
+              representedTaskIds.has(`${t.source}:${t.id}`)
+            ) {
+              continue;
+            }
+            if (
+              typeof t.plannedDurationMin === 'number' &&
+              t.plannedDurationMin > 0 &&
+              typeof t.durationMin === 'number' &&
+              t.durationMin > 0
+            ) {
+              const planned = Math.round(t.plannedDurationMin);
+              const actual = Math.round(t.durationMin * 10) / 10;
+              items.push({
+                id: t.id,
+                title: t.title,
+                plannedMin: planned,
+                actualMin: actual,
+                varianceMin: Math.round((actual - planned) * 10) / 10,
+                date: toYmdDate(t.completedAt || t.plannedDate || t.updatedAt),
+                sourceLabel: 'Task',
+              });
+            }
+          }
+        }
+
+        items.sort((a, b) => b.date.localeCompare(a.date));
+
+        const totalPlanned = items.reduce((acc, i) => acc + i.plannedMin, 0);
+        const totalActual = items.reduce((acc, i) => acc + i.actualMin, 0);
+        const paceRatio =
+          totalPlanned > 0 ? Math.round((totalActual / totalPlanned) * 100) : 0;
+        const avgPlanned =
+          items.length > 0 ? Math.round((totalPlanned / items.length) * 10) / 10 : 0;
+        const avgActual =
+          items.length > 0 ? Math.round((totalActual / items.length) * 10) / 10 : 0;
+        const netDelta = Math.round((totalActual - totalPlanned) * 10) / 10;
+        const fasterCount = items.filter((i) => i.actualMin < i.plannedMin * 0.95).length;
+        const onTimeCount = items.filter(
+          (i) => i.actualMin >= i.plannedMin * 0.95 && i.actualMin <= i.plannedMin * 1.05,
+        ).length;
+        const slowerCount = items.filter((i) => i.actualMin > i.plannedMin * 1.05).length;
+        const displayItems = items.slice(0, 8);
+        const maxBarVal = Math.max(
+          1,
+          ...displayItems.map((i) => Math.max(i.plannedMin, i.actualMin)),
+        );
+
+        return (
+          <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden dark:border-white/[0.07] dark:bg-[#171A21]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-white/[0.07]">
+              <div className="flex items-center gap-2.5">
+                <Zap className="h-4 w-4 text-blue-500" />
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Work Speed: Planned vs. Actual Duration
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    See how fast you finish compared to the duration you planned
+                  </p>
+                </div>
+              </div>
+              {items.length > 0 && (
+                <div className="flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-300 dark:bg-slate-600" />
+                    Planned
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
+                    Faster / On Time
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+                    Over Planned
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {items.length === 0 ? (
+              <div className="px-6 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                Set a Planned Duration on a task and log a focus session to compare your actual work speed.
+              </div>
+            ) : (
+              <div className="p-5 space-y-5">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 dark:border-white/[0.06] dark:bg-[#111318]">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Avg Pace Ratio
+                    </p>
+                    <p
+                      className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                        paceRatio <= 100
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {paceRatio}%
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {paceRatio < 95
+                        ? 'Faster than planned'
+                        : paceRatio <= 105
+                          ? 'Right on schedule'
+                          : 'Longer than planned'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 dark:border-white/[0.06] dark:bg-[#111318]">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Avg Planned vs Actual
+                    </p>
+                    <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {avgActual}m{' '}
+                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                        / {avgPlanned}m
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Across {items.length} tracked {items.length === 1 ? 'item' : 'items'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 dark:border-white/[0.06] dark:bg-[#111318]">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Speed Breakdown
+                    </p>
+                    <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      <span className="text-emerald-600 dark:text-emerald-400">{fasterCount} fast</span>
+                      {' · '}
+                      <span className="text-blue-600 dark:text-blue-400">{onTimeCount} on</span>
+                      {' · '}
+                      <span className="text-amber-600 dark:text-amber-400">{slowerCount} over</span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      ±5% counts as on time
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 dark:border-white/[0.06] dark:bg-[#111318]">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Net Time Delta
+                    </p>
+                    <p
+                      className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                        netDelta <= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {netDelta > 0 ? `+${netDelta}m` : `${netDelta}m`}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {netDelta <= 0 ? 'Time saved vs plan' : 'Overrun vs plan'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {displayItems.map((item) => {
+                    const plannedPct = Math.max(4, Math.round((item.plannedMin / maxBarVal) * 100));
+                    const actualPct = Math.max(4, Math.round((item.actualMin / maxBarVal) * 100));
+                    const isOver = item.actualMin > item.plannedMin * 1.05;
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
+                              {item.title}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              {item.date || item.sourceLabel}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums shrink-0">
+                            <span className="text-slate-500 dark:text-slate-400">
+                              Plan {item.plannedMin}m
+                            </span>
+                            <span className="text-slate-300 dark:text-slate-600">→</span>
+                            <span
+                              className={
+                                isOver
+                                  ? 'font-semibold text-amber-600 dark:text-amber-400'
+                                  : 'font-semibold text-emerald-600 dark:text-emerald-400'
+                              }
+                            >
+                              {item.actualMin}m ({item.varianceMin > 0 ? '+' : ''}
+                              {item.varianceMin}m)
+                            </span>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/[0.05] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-slate-300 dark:bg-slate-600 transition-all"
+                              style={{ width: `${plannedPct}%` }}
+                            />
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/[0.05] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                isOver ? 'bg-amber-500' : 'bg-emerald-500'
+                              }`}
+                              style={{ width: `${actualPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
+      {/* Spreadsheet Compilation Summary (Today, 7d, 14d, 30d, All Time) */}
+      <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden dark:border-white/[0.07] dark:bg-[#171A21]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-white/[0.07]">
+          <div className="flex items-center gap-2.5">
+            <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Spreadsheet Compilation Summary
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Live totals matching your Candence_Logger workbook rollup tab
+              </p>
+            </div>
+          </div>
+          {onOpenExport && (
+            <button
+              type="button"
+              onClick={onOpenExport}
+              className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+            >
+              Open Excel Export
+            </button>
+          )}
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:bg-[#111318] dark:text-slate-400">
+              <tr>
+                <th className="px-4 py-2.5 font-medium">Window</th>
+                <th className="px-4 py-2.5 font-medium text-right">Tasks Completed</th>
+                <th className="px-4 py-2.5 font-medium text-right">Habits Logged</th>
+                <th className="px-4 py-2.5 font-medium text-right">Procrastinations</th>
+                <th className="px-4 py-2.5 font-medium text-right">Hours Tracked</th>
+                <th className="px-4 py-2.5 font-medium text-right">Avg Delay (Days)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/60 dark:divide-white/[0.05]">
+              {(
+                [
+                  ['Daily (Today)', todayYmd],
+                  ['Weekly (Last 7d)', getLocalOffsetYmd(-6)],
+                  ['Biweekly (Last 14d)', getLocalOffsetYmd(-13)],
+                  ['Monthly (Last 30d)', getLocalOffsetYmd(-29)],
+                  ['All Time', ''],
+                ] as const
+              ).map(([label, startYmd]) => {
+                const inWin = (d: string) => !startYmd || (d >= startYmd && d <= todayYmd);
+
+                let tasksDone = 0;
+                let taskDurationMin = 0;
+                for (const f of folders) {
+                  for (const t of f.tasks) {
+                    if (t.deletedAt) continue;
+                    const tDate =
+                      (t.completedAt ? toYmdDate(t.completedAt) : '') ||
+                      toYmdDate(t.due) ||
+                      '';
+                    if (t.status === 'completed' && inWin(tDate)) {
+                      tasksDone += 1;
+                      if (typeof t.durationMin === 'number' && t.durationMin > 0) {
+                        taskDurationMin += t.durationMin;
+                      }
+                    }
+                  }
+                }
+
+                let habitsLogged = 0;
+                for (const h of habits) {
+                  for (const [dKey, entry] of Object.entries(h.completions || {})) {
+                    if (!inWin(dKey)) continue;
+                    const isRoutine = Boolean(h.routineSlots && h.routineSlots.length > 0);
+                    const hasProgress =
+                      h.habitType === 'measurable'
+                        ? (entry.value ?? 0) > 0
+                        : isRoutine
+                          ? (entry.slotIds?.length ?? 0) > 0
+                          : true;
+                    if (hasProgress) habitsLogged += 1;
+                  }
+                }
+
+                const winPrc = procrastinations.filter((p) => inWin(toYmdDate(p.dateLogged)));
+                const avgDelay =
+                  winPrc.length > 0
+                    ? Math.round(
+                        (winPrc.reduce((acc, p) => acc + (p.daysDelayed || 0), 0) / winPrc.length) *
+                          10,
+                      ) / 10
+                    : 0;
+
+                const winSessions = sessions.filter((s) =>
+                  inWin(toLocalYmd(new Date(s.endTime))),
+                );
+                const sessionHours =
+                  winSessions.reduce((acc, s) => acc + s.durationSeconds, 0) / 3600;
+                const totalHours = sessionHours > 0 ? sessionHours : taskDurationMin / 60;
+
+                return (
+                  <tr key={label} className="text-slate-700 dark:text-slate-300">
+                    <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {label}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-blue-500">
+                      {tasksDone}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-500">
+                      {habitsLogged}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-amber-500">
+                      {winPrc.length}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                      {totalHours.toFixed(1)}h
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                      {winPrc.length > 0 ? `${avgDelay}d` : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Procrastination Log Section */}
+      <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden dark:border-white/[0.07] dark:bg-[#171A21]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-white/[0.07]">
+          <div className="flex items-center gap-2.5">
+            <CalendarClock className="h-4 w-4 text-amber-500" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Procrastination &amp; Delay Log
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Auto-captured whenever a task is postponed or logged manually ({procrastinations.length} entries)
+              </p>
+            </div>
+          </div>
+          {onAddProcrastination && (
+            <button
+              type="button"
+              onClick={onAddProcrastination}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Log Delay
+            </button>
+          )}
+        </div>
+
+        {procrastinations.length === 0 ? (
+          <div className="px-6 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            No delays logged yet. Rescheduling a task to a later date will prompt you automatically.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200/80 bg-slate-50/70 text-[11px] uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:bg-[#111318] dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-2 font-medium">ID</th>
+                  <th className="px-4 py-2 font-medium">Logged</th>
+                  <th className="px-4 py-2 font-medium">Time (Start → End)</th>
+                  <th className="px-4 py-2 font-medium">Task Name</th>
+                  <th className="px-4 py-2 font-medium">Category</th>
+                  <th className="px-4 py-2 font-medium">Old → New</th>
+                  <th className="px-4 py-2 font-medium text-right">Delay</th>
+                  <th className="px-4 py-2 font-medium">Reason / Trigger</th>
+                  <th className="px-4 py-2 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/60 dark:divide-white/[0.05]">
+                {[...procrastinations]
+                  .sort((a, b) => b.dateLogged.localeCompare(a.dateLogged))
+                  .map((entry) => (
+                    <tr key={entry.id} className="text-slate-700 dark:text-slate-300">
+                      <td className="px-4 py-2.5 font-mono text-[11px] whitespace-nowrap">{entry.recordId}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] whitespace-nowrap">{entry.dateLogged}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] whitespace-nowrap text-slate-500 dark:text-slate-400">
+                        {entry.startTime || entry.endTime ? (
+                          <>
+                            {entry.startTime || '--:--'} → {entry.endTime || '--:--'}
+                            {typeof entry.durationMin === 'number' ? ` (${entry.durationMin}m)` : ''}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100 max-w-[200px] truncate">
+                        {entry.taskName}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">{entry.category}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] whitespace-nowrap">
+                        {entry.oldPlannedDate} → {entry.newPlannedDate}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold text-amber-500 whitespace-nowrap">
+                        {entry.daysDelayed > 0 ? `+${entry.daysDelayed}d` : `${entry.daysDelayed}d`}
+                      </td>
+                      <td className="px-4 py-2.5 max-w-[180px] truncate">{entry.reason}</td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          {onEditProcrastination && (
+                            <button
+                              type="button"
+                              onClick={() => onEditProcrastination(entry)}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-200"
+                              aria-label="Edit delay entry"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {onDeleteProcrastination && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteProcrastination(entry.id)}
+                              className="rounded p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                              aria-label="Delete delay entry"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

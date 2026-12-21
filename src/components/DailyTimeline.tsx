@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Check, CheckSquare, Flame, Pin, Play, RefreshCw } from 'lucide-react';
+import { Calendar, Check, CheckSquare, Flame, Pin, Play } from 'lucide-react';
 import {
   FocusItem,
   Habit,
@@ -58,10 +58,6 @@ interface DailyTimelineProps {
   activeFocusId: string | null;
   isTimerRunning: boolean;
   liveTimerSeconds: number;
-  isGoogleConnected: boolean;
-  isLoadingEvents: boolean;
-  isOnline: boolean;
-  onRefresh: () => void;
   onStartFocusItem: (item: FocusItem) => void;
   onEditEvent: (event: UpcomingCalendarEvent) => void;
   onPinCountdown: (event: UpcomingCalendarEvent) => void;
@@ -77,10 +73,6 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
   activeFocusId,
   isTimerRunning,
   liveTimerSeconds,
-  isGoogleConnected,
-  isLoadingEvents,
-  isOnline,
-  onRefresh,
   onStartFocusItem,
   onEditEvent,
   onPinCountdown,
@@ -109,15 +101,23 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
 
     for (const folder of folders) {
       for (const task of folder.tasks) {
-        if (task.status === 'completed' || !task.due) continue;
-        if (filter === 'today' && task.due !== todayYmd) continue;
-        if (filter === 'upcoming' && (task.due < todayYmd || task.due > next7Ymd)) continue;
-        const [y, m, d] = task.due.split('-').map(Number);
-        const daySort = makeManilaDate(y, m, d, 8, 0, 0).getTime();
+        const effectiveDate = task.plannedDate || task.due;
+        if (task.status === 'completed' || !effectiveDate) continue;
+        if (filter === 'today' && effectiveDate !== todayYmd) continue;
+        if (filter === 'upcoming' && (effectiveDate < todayYmd || effectiveDate > next7Ymd)) continue;
+        const [y, m, d] = effectiveDate.split('-').map(Number);
+        let sortHour = 8;
+        let sortMinute = 0;
+        if (task.plannedTime && /^\d{2}:\d{2}/.test(task.plannedTime)) {
+          const [hh, mm] = task.plannedTime.split(':').map(Number);
+          sortHour = hh;
+          sortMinute = mm;
+        }
+        const daySort = makeManilaDate(y, m, d, sortHour, sortMinute, 0).getTime();
         entries.push({
           kind: 'task',
           sortKey: daySort,
-          dayYmd: task.due,
+          dayYmd: effectiveDate,
           task,
           folderTitle: folder.title,
         });
@@ -209,31 +209,10 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
               Next 7 Days
             </button>
           </div>
-
-          {isGoogleConnected && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={isLoadingEvents || !isOnline}
-              aria-label="Refresh daily timeline"
-              className="p-2 rounded-lg border border-slate-200 dark:border-white/[0.08] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.04] disabled:opacity-50 transition-colors"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isLoadingEvents ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
-          )}
         </div>
       </div>
 
-      {!isGoogleConnected && groupedDays.length === 0 ? (
-        <div className="px-6 py-10 text-center">
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Connect Google to load your schedule
-          </p>
-        </div>
-      ) : groupedDays.length === 0 ? (
+      {groupedDays.length === 0 ? (
         <div className="px-6 py-10 text-center">
           <p className="text-sm text-slate-500 dark:text-slate-400">
             {filter === 'today' ? 'Nothing scheduled today' : 'No upcoming items'}
@@ -540,6 +519,27 @@ export const DailyTimeline: React.FC<DailyTimelineProps> = ({
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                               <span>{isSubtask ? 'Subtask' : 'Task'}</span>
+                              {task.plannedTime && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {formatClockTime12h(task.plannedTime)}
+                                    {task.plannedDurationMin ? ` (${task.plannedDurationMin}m)` : ''}
+                                  </span>
+                                </>
+                              )}
+                              {!task.plannedTime && task.plannedDurationMin && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">{task.plannedDurationMin}m planned</span>
+                                </>
+                              )}
+                              {task.workflowStatus === 'In Progress' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-blue-500 dark:text-blue-400 font-medium">In Progress</span>
+                                </>
+                              )}
                               <span aria-hidden="true">·</span>
                               <span className="truncate">{folderTitle}</span>
                             </div>
