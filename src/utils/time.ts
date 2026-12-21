@@ -3,6 +3,7 @@ import {
   EisenhowerQuadrant,
   Habit,
   HabitCompletionEntry,
+  HabitLogEntry,
   HabitRoutineSlot,
   HabitTimeOfDay,
   ProjectTask,
@@ -1490,3 +1491,140 @@ export function getHabitDurationUnit(unit?: string): 'minutes' | 'hours' | null 
   return null;
 }
 
+export function roundHabitNumber(val: number, decimals = 2): number {
+  const factor = Math.pow(10, decimals);
+  return Math.round(val * factor) / factor;
+}
+
+export function computeHabitLogValue(
+  habit: Habit,
+  log: Pick<HabitLogEntry, 'value' | 'durationMin' | 'startDate' | 'startTime' | 'endDate' | 'endTime'>,
+): number {
+  if (typeof log.value === 'number' && Number.isFinite(log.value) && log.value >= 0) {
+    return log.value;
+  }
+  const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
+  if (!isMeasurable) return 1;
+  const unit = getHabitDurationUnit(habit.unit);
+  if (!unit) return 0;
+  const mins =
+    typeof log.durationMin === 'number' && log.durationMin > 0
+      ? log.durationMin
+      : calculateDateTimeDurationMin(log.startDate, log.startTime, log.endDate, log.endTime);
+  if (typeof mins !== 'number' || mins <= 0) return 0;
+  return unit === 'hours' ? roundHabitNumber(mins / 60, 2) : roundHabitNumber(mins, 1);
+}
+
+export function summarizeHabitLogs(
+  habit: Habit,
+  ymd: string,
+  logs: HabitLogEntry[],
+  existing?: HabitCompletionEntry,
+): HabitCompletionEntry | null {
+  if (logs.length === 0) return null;
+
+  const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
+  const target = getHabitTargetCount(habit);
+
+  let totalDuration = 0;
+  let totalValue = 0;
+  let earliestStartKey = '';
+  let earliestStartDate = '';
+  let earliestStartTime = '';
+  let latestEndKey = '';
+  let latestEndDate = '';
+  let latestEndTime = '';
+  let latestLoggedAt = existing?.completedAt || new Date().toISOString();
+
+  for (const log of logs) {
+    const sDate = toYmdDate(log.startDate) || ymd;
+    const sTime = normalizeHHMM(log.startTime);
+    const eDate = toYmdDate(log.endDate) || ymd;
+    const eTime = normalizeHHMM(log.endTime);
+
+    const mins =
+      typeof log.durationMin === 'number' && log.durationMin > 0
+        ? log.durationMin
+        : calculateDateTimeDurationMin(sDate, sTime, eDate, eTime);
+    if (typeof mins === 'number' && mins > 0) {
+      totalDuration += mins;
+    }
+
+    totalValue += computeHabitLogValue(habit, log);
+
+    const startKey = `${sDate}T${sTime || '99:99'}`;
+    if (!earliestStartKey || startKey < earliestStartKey) {
+      earliestStartKey = startKey;
+      earliestStartDate = sDate;
+      earliestStartTime = sTime;
+    }
+
+    const endKey = `${eDate}T${eTime || '00:00'}`;
+    if (!latestEndKey || endKey >= latestEndKey) {
+      latestEndKey = endKey;
+      latestEndDate = eDate;
+      latestEndTime = eTime;
+    }
+
+    if (log.loggedAt && log.loggedAt > latestLoggedAt) {
+      latestLoggedAt = log.loggedAt;
+    }
+  }
+
+  const roundedDuration = totalDuration > 0 ? roundHabitNumber(totalDuration, 1) : undefined;
+  const roundedValue = isMeasurable ? roundHabitNumber(totalValue, 2) : roundHabitNumber(totalValue, 0);
+  const reachedTarget = isMeasurable ? roundedValue >= target : roundedValue >= 1;
+  const lastLogWithNote = [...logs].reverse().find((l) => l.notes && l.notes.trim());
+
+  return {
+    ...existing,
+    completedAt: latestLoggedAt,
+    value: isMeasurable ? roundedValue : existing?.value,
+    startDate: earliestStartDate && earliestStartDate !== ymd ? earliestStartDate : undefined,
+    endDate: latestEndDate && latestEndDate !== ymd ? latestEndDate : undefined,
+    startTime: earliestStartTime || undefined,
+    endTime: latestEndTime || undefined,
+    durationMin: roundedDuration,
+    notes: lastLogWithNote?.notes?.trim() || existing?.notes,
+    logs,
+    status: reachedTarget ? 'Done' : 'In Progress',
+  };
+}
+
+export function getExistingHabitLogs(
+  habit: Habit,
+  ymd: string,
+  entry?: HabitCompletionEntry,
+): HabitLogEntry[] {
+  if (!entry) return [];
+  if (Array.isArray(entry.logs) && entry.logs.length > 0) {
+    return entry.logs;
+  }
+  // Legacy single-entry fallback so adding a new log never loses earlier progress
+  if (
+    entry.startTime ||
+    entry.endTime ||
+    (typeof entry.durationMin === 'number' && entry.durationMin > 0) ||
+    (typeof entry.value === 'number' && entry.value > 0)
+  ) {
+    const startDate = toYmdDate(entry.startDate) || ymd;
+    const endDate = toYmdDate(entry.endDate) || ymd;
+    const startTime = normalizeHHMM(entry.startTime);
+    const endTime = normalizeHHMM(entry.endTime);
+    const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
+    return [
+      {
+        id: `legacy-${ymd}`,
+        startDate,
+        startTime,
+        endDate,
+        endTime,
+        durationMin: entry.durationMin,
+        value: isMeasurable ? entry.value : 1,
+        notes: entry.notes,
+        loggedAt: entry.completedAt || new Date().toISOString(),
+      },
+    ];
+  }
+  return [];
+}

@@ -74,6 +74,7 @@ interface HabitsViewProps {
   onToggleHabitSlot: (habitId: string, ymd: string, slotId: string) => void;
   onLogHabitValue: (habitId: string, ymd: string, value: number) => void;
   onLogHabitEntry?: (habitId: string, ymd: string, payload: HabitLogSavePayload) => void;
+  onDeleteHabitLog?: (habitId: string, ymd: string, logId: string) => void;
   onClearHabitEntry?: (habitId: string, ymd: string) => void;
   onToggleTaskComplete: (task: ProjectTask) => Promise<void>;
   onSelectFocusItem: (item: FocusItem, autoStart?: boolean) => void;
@@ -192,6 +193,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
   onToggleHabitSlot,
   onLogHabitValue,
   onLogHabitEntry,
+  onDeleteHabitLog,
   onClearHabitEntry,
   onToggleTaskComplete,
   onSelectFocusItem,
@@ -2686,7 +2688,11 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
 
       {/* Measurable Habit Value + Per-Day Start/End Time Logger Modal */}
       <HabitLogModal
-        habit={measureTarget?.habit || null}
+        habit={
+          measureTarget
+            ? habits.find((h) => h.id === measureTarget.habit.id) || measureTarget.habit
+            : null
+        }
         ymd={measureTarget?.ymd || todayYmd}
         onSave={(habitId, ymd, payload) => {
           if (onLogHabitEntry) {
@@ -2695,6 +2701,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
             onLogHabitValue(habitId, ymd, payload.value ?? 0);
           }
         }}
+        onDeleteLog={onDeleteHabitLog}
         onClear={(habitId, ymd) => {
           if (onClearHabitEntry) {
             onClearHabitEntry(habitId, ymd);

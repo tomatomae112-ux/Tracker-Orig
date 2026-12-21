@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Play, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Clock, Play, Plus, Trash2, X } from 'lucide-react';
 import { Habit } from '../types';
 import {
   addDaysToYmd,
   calculateDateTimeDurationMin,
+  computeHabitLogValue,
   formatDayHeadingFromYmd,
+  getExistingHabitLogs,
   getHabitDayStatus,
   getHabitDurationUnit,
   getLocalTodayYmd,
   getNowHHMM,
+  roundHabitNumber,
   useEscapeKey,
 } from '../utils/time';
 
@@ -27,6 +30,7 @@ interface HabitLogModalProps {
   habit: Habit | null;
   ymd: string;
   onSave: (habitId: string, ymd: string, payload: HabitLogSavePayload) => void;
+  onDeleteLog?: (habitId: string, ymd: string, logId: string) => void;
   onClear?: (habitId: string, ymd: string) => void;
   onStartTimer?: (habit: Habit) => void;
   onClose: () => void;
@@ -36,6 +40,7 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
   habit,
   ymd,
   onSave,
+  onDeleteLog,
   onClear,
   onStartTimer,
   onClose,
@@ -49,23 +54,36 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
 
   useEscapeKey(Boolean(habit), onClose);
 
+  // Reset form for a fresh log entry whenever opening a different habit/date
   useEffect(() => {
     if (!habit) return;
-    const dayStatus = getHabitDayStatus(habit, ymd);
-    const entry = dayStatus.entry;
-    setValueInput(dayStatus.value > 0 ? String(dayStatus.value) : '');
-    setStartDate(entry?.startDate || ymd);
-    setEndDate(entry?.endDate || ymd);
-    setStartTime(entry?.startTime || '');
-    setEndTime(entry?.endTime || '');
-    setNotes(entry?.notes || '');
-  }, [habit, ymd]);
+    setValueInput('');
+    setStartDate(ymd);
+    setEndDate(ymd);
+    setStartTime('');
+    setEndTime('');
+    setNotes('');
+  }, [habit?.id, ymd]);
 
   if (!habit) return null;
 
   const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
   const target = isMeasurable ? (habit.targetValue as number) : 1;
   const durationUnit = isMeasurable ? getHabitDurationUnit(habit.unit) : null;
+
+  const dayStatus = getHabitDayStatus(habit, ymd);
+  const existingEntry = dayStatus.entry;
+  const existingLogs = getExistingHabitLogs(habit, ymd, existingEntry);
+  const existingTotal = isMeasurable
+    ? roundHabitNumber(
+        existingLogs.reduce((sum, l) => sum + computeHabitLogValue(habit, l), 0),
+        2,
+      )
+    : existingLogs.length;
+  const existingTotalDuration = roundHabitNumber(
+    existingLogs.reduce((sum, l) => sum + (l.durationMin || 0), 0),
+    1,
+  );
 
   const prevDayYmd = addDaysToYmd(ymd, -1);
   const isTodayLog = ymd === getLocalTodayYmd();
@@ -80,26 +98,28 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
     endDate,
     endTime,
   );
-  const parsedValue = isMeasurable
-    ? Math.max(0, Number(valueInput) || 0)
-    : startTime || endTime || notes.trim()
-      ? 1
-      : 1;
+
+  const parsedAddValue = isMeasurable ? Math.max(0, Number(valueInput) || 0) : 1;
+  const projectedTotal = isMeasurable
+    ? roundHabitNumber(existingTotal + parsedAddValue, 2)
+    : existingTotal + 1;
 
   const effectiveDurationMin: number | undefined =
     typeof computedClockMin === 'number' && computedClockMin > 0
       ? computedClockMin
-      : habit.completions[ymd]?.durationMin;
+      : undefined;
 
   const previewStatus: 'Not Started' | 'In Progress' | 'Done' = isMeasurable
-    ? parsedValue >= target
+    ? projectedTotal >= target
       ? 'Done'
-      : parsedValue > 0
+      : projectedTotal > 0
         ? 'In Progress'
         : 'Not Started'
     : 'Done';
 
-  const progressPct = isMeasurable ? Math.min(100, Math.round((parsedValue / target) * 100)) : 100;
+  const progressPct = isMeasurable
+    ? Math.min(100, Math.round((projectedTotal / target) * 100))
+    : 100;
 
   const syncDurationToValue = (
     nextStartDate: string,
@@ -153,56 +173,56 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
     e.preventDefault();
     if (isReversedDates) return;
     const nowClock = getNowHHMM();
-    const finalStart = startTime.trim() || undefined;
-    const finalEnd = endTime.trim() || (previewStatus === 'Done' ? nowClock : undefined);
+    const finalEnd = endTime.trim() || nowClock;
+    const finalStart = startTime.trim() || finalEnd;
     const effectiveStartDate =
       startDate === endDate && finalStart && finalEnd && finalEnd < finalStart
         ? prevDayYmd
-        : startDate;
+        : startDate || ymd;
+    const effectiveEndDate = endDate || ymd;
     const finalClockMin = calculateDateTimeDurationMin(
       effectiveStartDate,
       finalStart,
-      endDate,
+      effectiveEndDate,
       finalEnd,
     );
     const durationMinToSave =
       typeof finalClockMin === 'number' && finalClockMin > 0
         ? finalClockMin
-        : habit.completions[ymd]?.durationMin;
-
-    const startDateToSave = effectiveStartDate !== ymd ? effectiveStartDate : undefined;
-    const endDateToSave = endDate !== ymd ? endDate : undefined;
+        : undefined;
 
     if (isMeasurable) {
       const val = Math.max(0, Number(valueInput) || 0);
-      if (val <= 0 && !finalStart && !finalEnd) {
-        onClear?.(habit.id, ymd);
-        onClose();
+      if (val <= 0 && !startTime.trim() && !endTime.trim() && !notes.trim()) {
         return;
       }
       onSave(habit.id, ymd, {
-        value: val,
-        startDate: startDateToSave,
-        endDate: endDateToSave,
+        value: val > 0 ? val : undefined,
+        startDate: effectiveStartDate,
+        endDate: effectiveEndDate,
         startTime: finalStart,
         endTime: finalEnd,
         durationMin: durationMinToSave,
-        status: val >= target ? 'Done' : 'In Progress',
         notes: notes.trim() || undefined,
       });
     } else {
       onSave(habit.id, ymd, {
-        startDate: startDateToSave,
-        endDate: endDateToSave,
-        startTime: finalStart || finalEnd,
+        value: 1,
+        startDate: effectiveStartDate,
+        endDate: effectiveEndDate,
+        startTime: finalStart,
         endTime: finalEnd,
         durationMin: durationMinToSave,
         status: 'Done',
         notes: notes.trim() || undefined,
       });
     }
+
+    // Clear fields cleanly so another session can be added right away, or close modal
     onClose();
   };
+
+  const remainingToTarget = isMeasurable ? Math.max(0, roundHabitNumber(target - existingTotal, 2)) : 0;
 
   return (
     <div
@@ -214,9 +234,9 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-t-2xl border border-slate-200/80 bg-white shadow-2xl sm:rounded-2xl dark:border-white/[0.08] dark:bg-[#171A21]"
+        className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl border border-slate-200/80 bg-white shadow-2xl sm:rounded-2xl dark:border-white/[0.08] dark:bg-[#171A21]"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-white/[0.07]">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-5 py-4 dark:border-white/[0.07] dark:bg-[#171A21]">
           <div className="min-w-0">
             <h3
               id="habit-log-modal-title"
@@ -240,34 +260,43 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          {isMeasurable && (
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 space-y-2 dark:border-white/[0.07] dark:bg-[#111318]">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-slate-600 dark:text-slate-300">
-                  Target vs. Actual
+          {/* Running Day Total vs Target */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 space-y-2 dark:border-white/[0.07] dark:bg-[#111318]">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-600 dark:text-slate-300">
+                {isMeasurable ? 'Day Total (with this log)' : 'Logged Count Today'}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                  previewStatus === 'Done'
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : previewStatus === 'In Progress'
+                      ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                      : 'bg-slate-200/70 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400'
+                }`}
+              >
+                {previewStatus === 'Done' && <CheckCircle2 className="h-3 w-3" />}
+                {previewStatus}
+              </span>
+            </div>
+            <div className="flex items-baseline justify-between font-mono tabular-nums">
+              <span className="text-lg font-bold text-slate-900 dark:text-white">
+                {isMeasurable ? projectedTotal : existingLogs.length}{' '}
+                <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                  {isMeasurable
+                    ? `/ ${target} ${habit.unit || ''}`
+                    : `${existingLogs.length === 1 ? 'log' : 'logs'} saved`}
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                    previewStatus === 'Done'
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : previewStatus === 'In Progress'
-                        ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                        : 'bg-slate-200/70 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400'
-                  }`}
-                >
-                  {previewStatus === 'Done' && <CheckCircle2 className="h-3 w-3" />}
-                  {previewStatus}
-                </span>
-              </div>
-              <div className="flex items-baseline justify-between font-mono tabular-nums">
-                <span className="text-lg font-bold text-slate-900 dark:text-white">
-                  {parsedValue}{' '}
-                  <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                    / {target} {habit.unit || ''}
-                  </span>
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">{progressPct}%</span>
-              </div>
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {isMeasurable
+                  ? `${progressPct}%${existingTotal > 0 ? ` (${existingTotal} logged)` : ''}`
+                  : existingTotalDuration > 0
+                    ? `${existingTotalDuration} min total`
+                    : 'Ready to log'}
+              </span>
+            </div>
+            {isMeasurable && (
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.08]">
                 <div
                   className={`h-full rounded-full transition-all ${
@@ -276,13 +305,69 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
+            )}
+          </div>
+
+          {/* Existing Individual Logs for this Date */}
+          {existingLogs.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <span>
+                  Logged entries ({existingLogs.length}) — each exports as its own Excel row
+                </span>
+              </div>
+              <ul className="max-h-36 divide-y divide-slate-200/70 overflow-y-auto rounded-lg border border-slate-200/80 bg-slate-50/50 dark:divide-white/[0.06] dark:border-white/[0.07] dark:bg-[#111318]">
+                {existingLogs.map((log, idx) => {
+                  const spanLabel =
+                    log.startDate && log.endDate && log.startDate !== log.endDate
+                      ? `${log.startDate} ${log.startTime || ''} → ${log.endDate} ${log.endTime || ''}`
+                      : `${log.startTime || '—'} → ${log.endTime || '—'}`;
+                  const logVal = computeHabitLogValue(habit, log);
+                  return (
+                    <li
+                      key={log.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-mono text-slate-700 dark:text-slate-200">
+                          #{idx + 1} · {spanLabel}
+                        </p>
+                        <p className="truncate text-slate-500 dark:text-slate-400">
+                          {isMeasurable && logVal > 0
+                            ? `${logVal} ${habit.unit || ''}`
+                            : log.durationMin
+                              ? `${log.durationMin} min`
+                              : 'Logged'}
+                          {isMeasurable && log.durationMin
+                            ? ` · ${log.durationMin} min`
+                            : ''}
+                          {log.notes ? ` · ${log.notes}` : ''}
+                        </p>
+                      </div>
+                      {onDeleteLog && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteLog(habit.id, ymd, log.id)}
+                          aria-label={`Remove log ${idx + 1}`}
+                          title="Delete this log entry"
+                          className="rounded-md p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
 
           {isMeasurable && (
             <div className="space-y-2">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Actual Progress ({habit.unit || 'units'})
+                {existingLogs.length > 0
+                  ? `Add to Total (${habit.unit || 'units'})`
+                  : `Amount (${habit.unit || 'units'})`}
               </label>
               <input
                 type="number"
@@ -291,7 +376,9 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
                 autoFocus
                 value={valueInput}
                 onChange={(e) => setValueInput(e.target.value)}
-                placeholder={`0 – ${target}`}
+                placeholder={
+                  remainingToTarget > 0 ? `${remainingToTarget} left to reach ${target}` : `0 – ${target}`
+                }
                 className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums outline-none focus:border-blue-500 dark:border-white/[0.09] dark:bg-[#111318] dark:text-white"
               />
               <div className="flex flex-wrap items-center gap-1.5">
@@ -308,6 +395,15 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
                     +{step}
                   </button>
                 ))}
+                {remainingToTarget > 0 && remainingToTarget < target && (
+                  <button
+                    type="button"
+                    onClick={() => setValueInput(String(remainingToTarget))}
+                    className="rounded-md border border-emerald-500/40 px-2.5 py-1 text-xs font-medium text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
+                  >
+                    Remaining ({remainingToTarget})
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setValueInput(String(Math.round((target / 2) * 100) / 100))}
@@ -326,7 +422,7 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
             </div>
           )}
 
-          {/* Per-day / Overnight Start & End Date + Time */}
+          {/* Start & End Date + Time (Supports overnight spans) */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -421,14 +517,13 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
             )}
             {isOvernightSpan && !isReversedDates && (
               <p className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                Spans {startDate} → {endDate} (great for Sleep and overnight habits).
+                Spans {startDate} → {endDate} (exported directly to Start Date &amp; End Date in Excel).
               </p>
             )}
             {durationUnit && (
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Entering Start &amp; End automatically calculates your {durationUnit} progress and
-                marks it <span className="font-medium text-emerald-500">Done</span> once it reaches{' '}
-                {target} {habit.unit} (otherwise <span className="font-medium text-blue-500">In Progress</span>).
+                Every entry logs immediately as its own Excel row and totals here automatically
+                toward {target} {habit.unit}.
               </p>
             )}
           </div>
@@ -441,7 +536,7 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Optional note for this day..."
+              placeholder="Optional note for this session..."
               className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-white/[0.09] dark:bg-[#111318] dark:text-white"
             />
           </div>
@@ -461,7 +556,7 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
                   Timer
                 </button>
               )}
-              {onClear && habit.completions[ymd] && (
+              {onClear && existingEntry && (
                 <button
                   type="button"
                   onClick={() => {
@@ -471,7 +566,7 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-rose-500 hover:bg-rose-500/10 dark:border-white/[0.09]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Clear
+                  Clear Day
                 </button>
               )}
             </div>
@@ -487,13 +582,18 @@ export const HabitLogModal: React.FC<HabitLogModalProps> = ({
               <button
                 type="submit"
                 disabled={isReversedDates}
-                className={`min-h-[38px] rounded-lg px-4 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
+                className={`inline-flex items-center gap-1.5 min-h-[38px] rounded-lg px-4 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
                   previewStatus === 'Done'
                     ? 'bg-emerald-600 hover:bg-emerald-500'
                     : 'bg-blue-600 hover:bg-blue-500'
                 }`}
               >
-                {previewStatus === 'Done' ? 'Save & Mark Done' : 'Save Partial'}
+                {existingLogs.length > 0 && <Plus className="h-3.5 w-3.5" />}
+                {existingLogs.length > 0
+                  ? 'Add Log'
+                  : previewStatus === 'Done'
+                    ? 'Log Habit'
+                    : 'Log Progress'}
               </button>
             </div>
           </div>

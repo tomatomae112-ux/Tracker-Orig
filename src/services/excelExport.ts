@@ -9,6 +9,8 @@ import {
 import {
   calculateDateTimeDurationMin,
   calculateDurationMin,
+  computeHabitLogValue,
+  getHabitDurationUnit,
   getHabitTargetCount,
   getLocalTodayYmd,
   normalizeHHMM,
@@ -25,7 +27,9 @@ export const CANDENCE_LOGGER_HEADERS_17 = [
   'Category',
   'Status',
   'Priority',
+  'Start Date',
   'Start Time',
+  'End Date',
   'End Time',
   'Duration (Min)',
   'Habit Count',
@@ -53,7 +57,9 @@ export const CANDENCE_LOGGER_HEADERS_FULL = [
   'Folder',
   'Tags',
   'Priority',
+  'Start Date',
   'Start Time',
+  'End Date',
   'End Time',
   'Planned Duration (Min)',
   'Actual Duration (Min)',
@@ -84,7 +90,9 @@ export interface CandenceLoggerRow {
   category: string;
   status: string;
   priority: string;
+  startDate: string; // YYYY-MM-DD
   startTime: string; // HH:MM
+  endDate: string; // YYYY-MM-DD
   endTime: string; // HH:MM
   durationMin: number | '';
   plannedDurationMin: number | '';
@@ -113,7 +121,7 @@ export interface BuildLoggerOptions {
   endDate?: string; // YYYY-MM-DD inclusive
   includeTasks: boolean;
   includeHabits: boolean;
-  includeTodayHabits?: boolean; // default false: log habits only once the day ends
+  includeTodayHabits?: boolean; // default true: log every habit entry immediately
   includeProcrastinations: boolean;
   includeCompletedTasks?: boolean;
   columnMode?: ExportColumnMode;
@@ -203,12 +211,16 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
     let fallbackSessionSeq = 1;
     for (const s of sessions) {
       if (s.source === 'habit' || s.taskId?.startsWith('habit:')) {
-        // Habits are exported strictly as per-day rows after the day ends
+        // Habit sessions are exported under includeHabits right away
         continue;
       }
 
-      const date = toYmdDate(s.startTime || s.endTime) || today;
-      if (!inDateRange(date, startDate, endDate)) continue;
+      const rowStartDate = toYmdDate(s.startTime) || toYmdDate(s.endTime) || today;
+      const rowEndDate = toYmdDate(s.endTime) || rowStartDate;
+      const date = rowEndDate;
+      if (!inDateRange(date, startDate, endDate) && !inDateRange(rowStartDate, startDate, endDate)) {
+        continue;
+      }
 
       const matched = s.taskId ? taskLookup.get(s.taskId) : undefined;
 
@@ -224,7 +236,10 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
 
       const startTime = normalizeHHMM(s.startTime);
       const endTime = normalizeHHMM(s.endTime);
-      const actualMin = s.durationSeconds > 0 ? round1(s.durationSeconds / 60) : '';
+      const actualMin =
+        s.durationSeconds > 0
+          ? round1(s.durationSeconds / 60)
+          : calculateDateTimeDurationMin(rowStartDate, startTime, rowEndDate, endTime);
       const plannedMin: number | '' =
         typeof s.plannedDurationMin === 'number' && s.plannedDurationMin > 0
           ? Math.round(s.plannedDurationMin)
@@ -261,7 +276,9 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
         category: s.excelCategory?.trim() || task?.category?.trim() || 'Uncategorized',
         status,
         priority: mapPriorityLabel(task?.priority),
+        startDate: rowStartDate,
         startTime,
+        endDate: rowEndDate,
         endTime,
         durationMin: actualMin,
         plannedDurationMin: plannedMin,
@@ -354,7 +371,9 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
           category: task.category?.trim() || 'Uncategorized',
           status: resolveTaskSpreadsheetStatus(task),
           priority: mapPriorityLabel(task.priority),
+          startDate: startTime ? date : '',
           startTime,
+          endDate: endTime ? (completedDate || date) : '',
           endTime,
           durationMin,
           plannedDurationMin: plannedMin,
@@ -378,20 +397,112 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
   }
 
   if (includeHabits) {
+    // Build habit lookup and track sessionIds already exported from habit.completions[].logs
+    const habitById = new Map<string, { habit: Habit; baseRecordId: string }>();
+    const exportedSessionIds = new Set<string>();
+    const habitDatesWithSessionRows = new Set<string>();
+
     let fallbackHabitSeq = 1;
     for (const habit of habits) {
       const baseRecordId =
         habit.recordId || `HAB-${String(fallbackHabitSeq).padStart(4, '0')}`;
       fallbackHabitSeq += 1;
+      habitById.set(habit.id, { habit, baseRecordId });
+
       const target = getHabitTargetCount(habit);
+      const isMeasurable = habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0;
       const entries = Object.entries(habit.completions || {});
+
       for (const [dateKey, entry] of entries) {
         const date = toYmdDate(dateKey);
-        if (!inDateRange(date, startDate, endDate)) continue;
+        if (!date) continue;
 
         const isRoutine = Boolean(habit.routineSlots && habit.routineSlots.length > 0);
+        const logs = Array.isArray(entry.logs) ? entry.logs : [];
+
+        // If individual logs exist, export EVERY log immediately as its own row so Excel sums them up
+        if (logs.length > 0) {
+          const totalCount = isMeasurable
+            ? entry.value ?? 0
+            : isRoutine
+              ? entry.slotIds?.length ?? logs.length
+              : logs.length;
+          const dayStatus =
+            entry.status ||
+            (totalCount >= target ? 'Done' : totalCount > 0 ? 'In Progress' : 'Skipped');
+
+          logs.forEach((log, idx) => {
+            if (log.sessionId) exportedSessionIds.add(log.sessionId);
+
+            const logStartDate = toYmdDate(log.startDate) || date;
+            const logEndDate = toYmdDate(log.endDate) || date;
+            const logStartTime = normalizeHHMM(log.startTime);
+            const logEndTime = normalizeHHMM(log.endTime);
+            const rowDate = logEndDate || date;
+
+            if (
+              !inDateRange(rowDate, startDate, endDate) &&
+              !inDateRange(logStartDate, startDate, endDate)
+            ) {
+              return;
+            }
+            if (!includeTodayHabits && rowDate >= today && dayStatus !== 'Done') return;
+
+            const logDurationMin: number | '' =
+              typeof log.durationMin === 'number' && log.durationMin > 0
+                ? round1(log.durationMin)
+                : calculateDateTimeDurationMin(logStartDate, logStartTime, logEndDate, logEndTime);
+
+            const logCount = computeHabitLogValue(habit, log);
+            const logStatus =
+              dayStatus === 'Skipped'
+                ? 'Skipped'
+                : dayStatus === 'Done'
+                  ? 'Done'
+                  : 'In Progress';
+            const completedDate = logStatus === 'Done' ? logEndDate : '';
+            const { year, month } = extractYearMonth(rowDate);
+
+            habitDatesWithSessionRows.add(`${habit.id}::${date}`);
+
+            rows.push({
+              recordId: `${baseRecordId}-${date.replace(/-/g, '')}-L${String(idx + 1).padStart(2, '0')}`,
+              recordType: 'Habit',
+              date: rowDate,
+              titleName: habit.title,
+              category: habit.category?.trim() || 'Health',
+              status: logStatus,
+              priority: '',
+              startDate: logStartDate,
+              startTime: logStartTime,
+              endDate: logEndDate,
+              endTime: logEndTime,
+              durationMin: logDurationMin,
+              plannedDurationMin: '',
+              durationVarianceMin: '',
+              habitCount: logCount,
+              habitTarget: target,
+              oldPlannedDate: '',
+              newPlannedDate: '',
+              reasonTrigger: '',
+              actionNotes: log.notes?.trim() || '',
+              dueDate: '',
+              completedDate,
+              routed: 'No',
+              folder: 'Habits',
+              tags: (habit.tags || []).filter(Boolean).join(', '),
+              year,
+              month,
+            });
+          });
+          continue;
+        }
+
+        // Legacy entry without logs[] — check below after exporting unlinked habit timer sessions
+        if (!inDateRange(date, startDate, endDate)) continue;
+
         const count =
-          habit.habitType === 'measurable'
+          isMeasurable
             ? entry.value ?? 0
             : isRoutine
               ? entry.slotIds?.length ?? 0
@@ -405,10 +516,16 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
           entry.status ||
           (count >= target ? 'Done' : count > 0 ? 'In Progress' : 'Skipped');
 
-        // Log finished habits immediately as soon as Done; hide unfinished today habits only if toggle is off
         if (!includeTodayHabits && date >= today && status !== 'Done') continue;
 
-        // Strictly per-day (or overnight cross-day) start/end/duration — never leak times from habit defaults or other days
+        // Check if legacy timer sessions exist for this habit & date; if so, we'll emit those individual rows instead
+        const hasLegacyTimerSession = sessions.some((s) => {
+          if (s.source !== 'habit' && !s.taskId?.startsWith('habit:')) return false;
+          const sid = s.taskId.replace(/^habit:/, '');
+          return sid === habit.id && (toYmdDate(s.endTime) || toYmdDate(s.startTime)) === date;
+        });
+        if (hasLegacyTimerSession) continue;
+
         const startTime = normalizeHHMM(entry.startTime);
         const endTime = normalizeHHMM(entry.endTime);
         const habitStartDate = toYmdDate(entry.startDate) || date;
@@ -417,17 +534,6 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
           typeof entry.durationMin === 'number' && entry.durationMin > 0
             ? round1(entry.durationMin)
             : calculateDateTimeDurationMin(habitStartDate, startTime, habitEndDate, endTime);
-
-        const isCrossDay = habitStartDate !== date || habitEndDate !== date;
-        const spanNote = isCrossDay
-          ? `Span: ${habitStartDate}${startTime ? ` ${startTime}` : ''} → ${habitEndDate}${endTime ? ` ${endTime}` : ''}`
-          : '';
-        const baseNotes = entry.notes?.trim() || '';
-        const actionNotes = spanNote
-          ? baseNotes
-            ? `${baseNotes} | ${spanNote}`
-            : spanNote
-          : baseNotes;
 
         const completedDate = status === 'Done' ? habitEndDate : '';
         const { year, month } = extractYearMonth(date);
@@ -440,7 +546,9 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
           category: habit.category?.trim() || 'Health',
           status,
           priority: '',
+          startDate: habitStartDate,
           startTime,
+          endDate: habitEndDate,
           endTime,
           durationMin,
           plannedDurationMin: '',
@@ -450,7 +558,7 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
           oldPlannedDate: '',
           newPlannedDate: '',
           reasonTrigger: '',
-          actionNotes,
+          actionNotes: entry.notes?.trim() || '',
           dueDate: '',
           completedDate,
           routed: 'No',
@@ -460,6 +568,85 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
           month,
         });
       }
+    }
+
+    // Export any habit timer SessionRecords not already covered by habit.completions[].logs
+    let legacyHabitSesSeq = 1;
+    for (const s of sessions) {
+      if (s.source !== 'habit' && !s.taskId?.startsWith('habit:')) continue;
+      if (exportedSessionIds.has(s.id)) continue;
+
+      const habitId = s.taskId.replace(/^habit:/, '');
+      const matchedHabit = habitById.get(habitId);
+      const habit = matchedHabit?.habit;
+      const logStartDate = toYmdDate(s.startTime) || toYmdDate(s.endTime) || today;
+      const logEndDate = toYmdDate(s.endTime) || logStartDate;
+      const date = logEndDate;
+
+      if (habitDatesWithSessionRows.has(`${habitId}::${date}`)) continue;
+      if (
+        !inDateRange(date, startDate, endDate) &&
+        !inDateRange(logStartDate, startDate, endDate)
+      ) {
+        continue;
+      }
+
+      const startTime = normalizeHHMM(s.startTime);
+      const endTime = normalizeHHMM(s.endTime);
+      const durationMin: number | '' =
+        s.durationSeconds > 0
+          ? round1(s.durationSeconds / 60)
+          : calculateDateTimeDurationMin(logStartDate, startTime, logEndDate, endTime);
+
+      const target = habit ? getHabitTargetCount(habit) : 1;
+      const durationUnit = habit ? getHabitDurationUnit(habit.unit) : null;
+      const isMeasurable = Boolean(habit && habit.habitType === 'measurable' && (habit.targetValue ?? 0) > 0);
+      const habitCount: number = isMeasurable
+        ? durationUnit === 'hours' && typeof durationMin === 'number'
+          ? Math.round((durationMin / 60) * 100) / 100
+          : durationUnit === 'minutes' && typeof durationMin === 'number'
+            ? durationMin
+            : 0
+        : 1;
+
+      const entry = habit?.completions?.[date];
+      const dayStatus = entry?.status || (habitCount >= target ? 'Done' : 'In Progress');
+      if (!includeTodayHabits && date >= today && dayStatus !== 'Done') continue;
+
+      const { year, month } = extractYearMonth(date);
+      const baseRecordId = matchedHabit?.baseRecordId || 'HAB';
+      const modeTag = `Timer: ${s.timerMode === 'pomodoro' ? 'Pomodoro' : s.timerMode === 'countdown' ? 'Countdown' : 'Stopwatch'}`;
+
+      rows.push({
+        recordId: `${baseRecordId}-${date.replace(/-/g, '')}-S${String(legacyHabitSesSeq).padStart(2, '0')}`,
+        recordType: 'Habit',
+        date,
+        titleName: habit?.title || s.taskTitle,
+        category: s.excelCategory?.trim() || habit?.category?.trim() || 'Health',
+        status: dayStatus,
+        priority: '',
+        startDate: logStartDate,
+        startTime,
+        endDate: logEndDate,
+        endTime,
+        durationMin,
+        plannedDurationMin: '',
+        durationVarianceMin: '',
+        habitCount,
+        habitTarget: target,
+        oldPlannedDate: '',
+        newPlannedDate: '',
+        reasonTrigger: '',
+        actionNotes: `[${modeTag}]`,
+        dueDate: '',
+        completedDate: dayStatus === 'Done' ? logEndDate : '',
+        routed: 'No',
+        folder: 'Habits',
+        tags: (s.tags || habit?.tags || []).filter(Boolean).join(', '),
+        year,
+        month,
+      });
+      legacyHabitSesSeq += 1;
     }
   }
 
@@ -480,12 +667,14 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
         .filter(Boolean)
         .join(' | ');
 
+      const rowStartDate = toYmdDate(p.promptStartedAt) || date;
       const startTime = normalizeHHMM(p.startTime || p.promptStartedAt);
+      const rowEndDate = toYmdDate(p.loggedAt) || date;
       const endTime = normalizeHHMM(p.endTime || p.loggedAt);
       const durationMin: number | '' =
         typeof p.durationMin === 'number' && p.durationMin > 0
           ? round1(p.durationMin)
-          : calculateDurationMin(startTime, endTime);
+          : calculateDateTimeDurationMin(rowStartDate, startTime, rowEndDate, endTime);
 
       const { year, month } = extractYearMonth(date);
 
@@ -497,7 +686,9 @@ export function buildCandenceLoggerRows(options: BuildLoggerOptions): CandenceLo
         category: p.category?.trim() || 'Uncategorized',
         status: 'Rescheduled',
         priority: '',
+        startDate: rowStartDate,
         startTime,
+        endDate: rowEndDate,
         endTime,
         durationMin,
         plannedDurationMin: '',
@@ -544,7 +735,9 @@ export function formatRowArray(
       row.folder,
       row.tags,
       row.priority,
+      row.startDate,
       row.startTime,
+      row.endDate,
       row.endTime,
       row.plannedDurationMin,
       row.durationMin,
@@ -578,7 +771,9 @@ export function formatRowArray(
     row.category,
     row.status,
     row.priority,
+    row.startDate,
     row.startTime,
+    row.endDate,
     row.endTime,
     row.durationMin,
     row.habitCount,
@@ -616,10 +811,12 @@ export function exportCandenceLoggerXlsx(
   ws['!cols'] = headers.map((header) => {
     switch (header) {
       case 'Record ID':
-        return { wch: 20 };
+        return { wch: 24 };
       case 'Record Type':
         return { wch: 16 };
       case 'Date':
+      case 'Start Date':
+      case 'End Date':
       case 'Old Planned Date':
       case 'New Planned Date':
       case 'Due Date':

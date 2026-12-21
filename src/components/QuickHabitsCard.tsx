@@ -57,6 +57,7 @@ interface QuickHabitsCardProps {
   onToggleHabitSlot?: (habitId: string, ymd: string, slotId: string) => void;
   onLogHabitValue: (habitId: string, ymd: string, value: number) => void;
   onLogHabitEntry?: (habitId: string, ymd: string, payload: HabitLogSavePayload) => void;
+  onDeleteHabitLog?: (habitId: string, ymd: string, logId: string) => void;
   onClearHabitEntry?: (habitId: string, ymd: string) => void;
   onQuickAddHabit: (input: HabitCreatePayload) => void;
   onStartHabitTimer?: (habit: Habit) => void;
@@ -142,6 +143,7 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
   onToggleHabitSlot,
   onLogHabitValue,
   onLogHabitEntry,
+  onDeleteHabitLog,
   onClearHabitEntry,
   onQuickAddHabit,
   onStartHabitTimer,
@@ -557,7 +559,7 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
       )}
 
       <HabitLogModal
-        habit={modalHabit}
+        habit={modalHabit ? habits.find((h) => h.id === modalHabit.id) || modalHabit : null}
         ymd={todayYmd}
         onSave={(habitId, ymd, payload) => {
           if (onLogHabitEntry) {
@@ -568,6 +570,7 @@ export const QuickHabitsCard: React.FC<QuickHabitsCardProps> = ({
             onToggleHabitToday(habitId, ymd);
           }
         }}
+        onDeleteLog={onDeleteHabitLog}
         onClear={
           onClearHabitEntry
             ? onClearHabitEntry

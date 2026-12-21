@@ -65,6 +65,7 @@ import {
   FocusItem,
   FolderGroup,
   Habit,
+  HabitLogEntry,
   KanbanStage,
   PendingDateChangeChoice,
   PendingProcrastinationPrompt,
@@ -90,6 +91,7 @@ import {
   formatManilaOffsetIso,
   formatRecordId,
   generateId,
+  getExistingHabitLogs,
   getHabitDurationUnit,
   getLocalTodayYmd,
   getNowHHMM,
@@ -97,6 +99,7 @@ import {
   makeManilaDate,
   normalizeHHMM,
   playCompletionChime,
+  summarizeHabitLogs,
   toYmdDate,
 } from './utils/time';
 
@@ -685,52 +688,51 @@ export default function App() {
       if (activeFocusItem.source === 'habit' || activeFocusItem.habitId) {
         const targetHabitId =
           activeFocusItem.habitId || activeFocusItem.id.replace(/^habit:/, '');
-        const today = getLocalTodayYmd();
+        const logStartDate = toYmdDate(startIso) || getLocalTodayYmd();
+        const logEndDate = toYmdDate(endIso) || getLocalTodayYmd();
+        const logDate = logEndDate;
+
         setHabits((prev) =>
           prev.map((h) => {
             if (h.id !== targetHabitId) return h;
-            const existing = h.completions[today];
-            const prevDur = existing?.durationMin || 0;
+            const existing = h.completions[logDate];
             const isMeasurable = h.habitType === 'measurable' && (h.targetValue ?? 0) > 0;
             const durationUnit = isMeasurable ? getHabitDurationUnit(h.unit) : null;
-            let nextValue = existing?.value;
-            let nextStatus: 'Done' | 'In Progress' =
-              existing?.status === 'Done' ? 'Done' : 'In Progress';
 
-            if (isMeasurable && durationUnit === 'minutes') {
-              const deltaMin = Math.round((secs / 60) * 10) / 10;
-              nextValue = Math.round(((existing?.value || 0) + deltaMin) * 10) / 10;
-              nextStatus = nextValue >= (h.targetValue || 1) ? 'Done' : 'In Progress';
-            } else if (isMeasurable && durationUnit === 'hours') {
-              const deltaHr = Math.round((secs / 3600) * 100) / 100;
-              nextValue = Math.round(((existing?.value || 0) + deltaHr) * 100) / 100;
-              nextStatus = nextValue >= (h.targetValue || 1) ? 'Done' : 'In Progress';
+            let logValue: number | undefined;
+            if (isMeasurable) {
+              if (durationUnit === 'minutes') {
+                logValue = Math.round((secs / 60) * 10) / 10;
+              } else if (durationUnit === 'hours') {
+                logValue = Math.round((secs / 3600) * 100) / 100;
+              } else {
+                logValue = 0;
+              }
+            } else {
+              logValue = 1;
             }
 
-            const timerStartYmd = toYmdDate(startIso);
-            const resolvedStartDate =
-              existing?.startDate ||
-              (timerStartYmd && timerStartYmd < today ? timerStartYmd : undefined);
-            const resolvedEndDate =
-              existing?.endDate || (resolvedStartDate ? today : undefined);
+            const newLog: HabitLogEntry = {
+              id: generateId(),
+              startDate: logStartDate,
+              startTime: startClock || endClock || '00:00',
+              endDate: logEndDate,
+              endTime: endClock || startClock || '00:00',
+              durationMin: addMin,
+              value: logValue,
+              loggedAt: endIso,
+              sessionId: record.id,
+            };
+
+            const nextLogs = [...getExistingHabitLogs(h, logDate, existing), newLog];
+            const summary = summarizeHabitLogs(h, logDate, nextLogs, existing);
+            if (!summary) return h;
 
             return {
               ...h,
               completions: {
                 ...h.completions,
-                [today]: {
-                  completedAt: endIso,
-                  value: nextValue,
-                  slotIds: existing?.slotIds,
-                  slotCompletions: existing?.slotCompletions,
-                  notes: existing?.notes,
-                  startDate: resolvedStartDate,
-                  endDate: resolvedEndDate,
-                  startTime: existing?.startTime || startClock || undefined,
-                  endTime: endClock || undefined,
-                  durationMin: Math.round((prevDur + addMin) * 10) / 10,
-                  status: nextStatus,
-                },
+                [logDate]: summary,
               },
             };
           }),
@@ -827,6 +829,7 @@ export default function App() {
             completions: {
               ...h.completions,
               [today]: {
+                ...existing,
                 completedAt: existing?.completedAt || nowIso,
                 value: existing?.value,
                 slotIds: existing?.slotIds,
@@ -837,6 +840,7 @@ export default function App() {
                 endDate: existing?.endDate,
                 startTime: existing?.startTime || startClock,
                 endTime: existing?.endTime,
+                logs: existing?.logs,
                 status: existing?.status === 'Done' ? 'Done' : 'In Progress',
               },
             },
@@ -889,11 +893,27 @@ export default function App() {
           if (h.id !== targetHabitId) return h;
           const existing = h.completions[today];
           const isMeasurable = h.habitType === 'measurable' && (h.targetValue ?? 0) > 0;
+          const existingLogs = getExistingHabitLogs(h, today, existing);
+          const nextLogs =
+            elapsedSeconds >= 1 || existingLogs.length > 0
+              ? existingLogs
+              : [
+                  {
+                    id: generateId(),
+                    startDate: today,
+                    startTime: existing?.startTime || endClock,
+                    endDate: today,
+                    endTime: endClock,
+                    value: isMeasurable ? h.targetValue : 1,
+                    loggedAt: nowIso,
+                  },
+                ];
           return {
             ...h,
             completions: {
               ...h.completions,
               [today]: {
+                ...existing,
                 completedAt: nowIso,
                 value: isMeasurable ? h.targetValue : existing?.value,
                 slotIds: h.routineSlots?.length
@@ -906,6 +926,7 @@ export default function App() {
                 endDate: existing?.endDate,
                 startTime: existing?.startTime || endClock,
                 endTime: endClock,
+                logs: nextLogs,
                 status: 'Done',
               },
             },
@@ -1628,6 +1649,8 @@ export default function App() {
   };
 
   const handleToggleHabitDate = (habitId: string, ymd: string) => {
+    const nowIso = formatManilaOffsetIso(new Date());
+    const nowClock = getNowHHMM();
     setHabits((prev) =>
       prev.map((h) => {
         if (h.id !== habitId) return h;
@@ -1635,8 +1658,20 @@ export default function App() {
         if (nextComp[ymd]) {
           delete nextComp[ymd];
         } else {
+          const log: HabitLogEntry = {
+            id: generateId(),
+            startDate: ymd,
+            startTime: nowClock,
+            endDate: ymd,
+            endTime: nowClock,
+            value: 1,
+            loggedAt: nowIso,
+          };
           nextComp[ymd] = {
-            completedAt: formatManilaOffsetIso(new Date()),
+            completedAt: nowIso,
+            startTime: nowClock,
+            endTime: nowClock,
+            logs: [log],
             status: 'Done',
           };
         }
@@ -1646,6 +1681,8 @@ export default function App() {
   };
 
   const handleToggleHabitSlot = (habitId: string, ymd: string, slotId: string) => {
+    const nowIso = formatManilaOffsetIso(new Date());
+    const nowClock = getNowHHMM();
     setHabits((prev) =>
       prev.map((h) => {
         if (h.id !== habitId) return h;
@@ -1655,15 +1692,36 @@ export default function App() {
         const nextIds = has ? prevIds.filter((id) => id !== slotId) : [...prevIds, slotId];
         const nextSlotCompletions = { ...(existing?.slotCompletions || {}) };
         if (has) delete nextSlotCompletions[slotId];
-        else nextSlotCompletions[slotId] = { completedAt: formatManilaOffsetIso(new Date()) };
+        else nextSlotCompletions[slotId] = { completedAt: nowIso };
         const nextComp = { ...h.completions };
         if (nextIds.length === 0) {
           delete nextComp[ymd];
         } else {
+          const slotLabel = h.routineSlots?.find((s) => s.id === slotId)?.label;
+          const prevLogs = existing?.logs || [];
+          const nextLogs = has
+            ? prevLogs.filter((l) => l.notes !== slotLabel)
+            : [
+                ...prevLogs,
+                {
+                  id: generateId(),
+                  startDate: ymd,
+                  startTime: nowClock,
+                  endDate: ymd,
+                  endTime: nowClock,
+                  value: 1,
+                  notes: slotLabel,
+                  loggedAt: nowIso,
+                },
+              ];
           nextComp[ymd] = {
-            completedAt: formatManilaOffsetIso(new Date()),
+            ...existing,
+            completedAt: nowIso,
             slotIds: nextIds,
             slotCompletions: nextSlotCompletions,
+            startTime: existing?.startTime || nowClock,
+            endTime: nowClock,
+            logs: nextLogs,
             status: nextIds.length >= (h.routineSlots?.length || 1) ? 'Done' : 'In Progress',
           };
         }
@@ -1673,6 +1731,8 @@ export default function App() {
   };
 
   const handleLogHabitValue = (habitId: string, ymd: string, value: number) => {
+    const nowIso = formatManilaOffsetIso(new Date());
+    const nowClock = getNowHHMM();
     setHabits((prev) =>
       prev.map((h) => {
         if (h.id !== habitId) return h;
@@ -1681,13 +1741,33 @@ export default function App() {
           delete nextComp[ymd];
         } else {
           const existing = nextComp[ymd];
-          const target = h.targetValue || 1;
-          nextComp[ymd] = {
-            ...existing,
-            completedAt: formatManilaOffsetIso(new Date()),
-            value,
-            status: value >= target ? 'Done' : 'In Progress',
-          };
+          const prevLogs = getExistingHabitLogs(h, ymd, existing);
+          const prevSum = prevLogs.reduce((sum, l) => sum + (l.value || 0), 0);
+          const delta = Math.round((value - prevSum) * 100) / 100;
+          if (delta > 0) {
+            const newLog: HabitLogEntry = {
+              id: generateId(),
+              startDate: ymd,
+              startTime: nowClock,
+              endDate: ymd,
+              endTime: nowClock,
+              value: delta,
+              loggedAt: nowIso,
+            };
+            const summary = summarizeHabitLogs(h, ymd, [...prevLogs, newLog], existing);
+            if (summary) nextComp[ymd] = summary;
+          } else {
+            const target = h.targetValue || 1;
+            nextComp[ymd] = {
+              ...existing,
+              completedAt: nowIso,
+              value,
+              startTime: existing?.startTime || nowClock,
+              endTime: nowClock,
+              logs: prevLogs.length > 0 ? prevLogs : undefined,
+              status: value >= target ? 'Done' : 'In Progress',
+            };
+          }
         }
         return { ...h, completions: nextComp };
       }),
@@ -1695,29 +1775,57 @@ export default function App() {
   };
 
   const handleLogHabitEntry = (habitId: string, ymd: string, payload: HabitLogSavePayload) => {
+    const nowIso = formatManilaOffsetIso(new Date());
+    const nowClock = getNowHHMM();
     setHabits((prev) =>
       prev.map((h) => {
         if (h.id !== habitId) return h;
         const existing = h.completions[ymd];
+        const prevLogs = getExistingHabitLogs(h, ymd, existing);
+        const startDate = toYmdDate(payload.startDate) || ymd;
+        const endDate = toYmdDate(payload.endDate) || ymd;
+        const endTime = normalizeHHMM(payload.endTime) || nowClock;
+        const startTime = normalizeHHMM(payload.startTime) || endTime;
         const isMeasurable = h.habitType === 'measurable' && (h.targetValue ?? 0) > 0;
-        const target = h.targetValue || 1;
-        const nextValue = payload.value !== undefined ? payload.value : existing?.value;
-        const nextStatus: 'Done' | 'In Progress' =
-          payload.status ??
-          (isMeasurable ? ((nextValue || 0) >= target ? 'Done' : 'In Progress') : 'Done');
-        const nextComp = { ...h.completions };
-        nextComp[ymd] = {
-          ...existing,
-          completedAt: formatManilaOffsetIso(new Date()),
-          value: isMeasurable ? nextValue : existing?.value,
-          startDate: payload.startDate,
-          endDate: payload.endDate,
-          startTime: payload.startTime,
-          endTime: payload.endTime,
+
+        const newLog: HabitLogEntry = {
+          id: generateId(),
+          startDate,
+          startTime,
+          endDate,
+          endTime,
           durationMin: payload.durationMin,
+          value: isMeasurable ? payload.value : 1,
           notes: payload.notes,
-          status: nextStatus,
+          loggedAt: nowIso,
         };
+
+        const summary = summarizeHabitLogs(h, ymd, [...prevLogs, newLog], existing);
+        if (!summary) return h;
+
+        const nextComp = { ...h.completions };
+        nextComp[ymd] = summary;
+        return { ...h, completions: nextComp };
+      }),
+    );
+  };
+
+  const handleDeleteHabitLog = (habitId: string, ymd: string, logId: string) => {
+    setHabits((prev) =>
+      prev.map((h) => {
+        if (h.id !== habitId) return h;
+        const existing = h.completions[ymd];
+        if (!existing) return h;
+        const prevLogs = getExistingHabitLogs(h, ymd, existing);
+        const remaining = prevLogs.filter((l) => l.id !== logId);
+        const nextComp = { ...h.completions };
+        if (remaining.length === 0) {
+          delete nextComp[ymd];
+        } else {
+          const summary = summarizeHabitLogs(h, ymd, remaining, existing);
+          if (summary) nextComp[ymd] = summary;
+          else delete nextComp[ymd];
+        }
         return { ...h, completions: nextComp };
       }),
     );
@@ -2140,6 +2248,7 @@ export default function App() {
                   onToggleHabitSlot={handleToggleHabitSlot}
                   onLogHabitValue={handleLogHabitValue}
                   onLogHabitEntry={handleLogHabitEntry}
+                  onDeleteHabitLog={handleDeleteHabitLog}
                   onClearHabitEntry={handleClearHabitEntry}
                   onQuickAddHabit={handleCreateHabit}
                   onStartHabitTimer={(habit) =>
@@ -2350,6 +2459,7 @@ export default function App() {
               onToggleHabitSlot={handleToggleHabitSlot}
               onLogHabitValue={handleLogHabitValue}
               onLogHabitEntry={handleLogHabitEntry}
+              onDeleteHabitLog={handleDeleteHabitLog}
               onClearHabitEntry={handleClearHabitEntry}
               onToggleTaskComplete={handleToggleTaskComplete}
               onSelectFocusItem={handleSelectFocusItem}

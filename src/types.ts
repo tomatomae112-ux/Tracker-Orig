@@ -227,18 +227,32 @@ export interface HabitSlotCompletionEntry {
   syncTimeMode?: 'scheduled' | 'actual';
 }
 
+export interface HabitLogEntry {
+  id: string;
+  startDate: string; // YYYY-MM-DD
+  startTime: string; // HH:MM (24h)
+  endDate: string; // YYYY-MM-DD
+  endTime: string; // HH:MM (24h)
+  durationMin?: number; // Computed or tracked minutes for this single log
+  value?: number; // Amount logged by this single entry (summed for daily target)
+  notes?: string;
+  loggedAt: string; // ISO timestamp when logged
+  sessionId?: string; // Links back to focus timer SessionRecord.id
+}
+
 export interface HabitCompletionEntry {
   completedAt: string; // Exact ISO timestamp when completed
-  value?: number; // Logged amount for measurable habits (or completed count)
+  value?: number; // Logged amount for measurable habits (or completed count) — summed across logs
   slotIds?: string[]; // Checked routine slot IDs for multi-occurrence habits
   slotCompletions?: Record<string, HabitSlotCompletionEntry>;
   startDate?: string; // Optional YYYY-MM-DD when habit starts on a previous day (e.g. Sleep: yesterday → today)
   endDate?: string; // Optional YYYY-MM-DD when habit ends (defaults to entry date)
   startTime?: string; // Per-day HH:MM (24h) independent for this date
   endTime?: string; // Per-day HH:MM (24h) independent for this date
-  durationMin?: number; // Per-day tracked timer minutes
+  durationMin?: number; // Per-day tracked timer minutes — summed across logs
   status?: 'Done' | 'In Progress' | 'Skipped';
   notes?: string;
+  logs?: HabitLogEntry[]; // Individual logged sessions/entries for this date (each exported as its own Excel row)
   calendarEventId?: string;
   calendarId?: string;
   syncTimeMode?: 'scheduled' | 'actual';

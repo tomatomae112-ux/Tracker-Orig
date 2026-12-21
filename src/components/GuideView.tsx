@@ -254,10 +254,10 @@ export const GuideView: React.FC<GuideViewProps> = ({ onNavigateTab }) => {
             </span>
           ))}
           <span className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2 py-1 font-mono text-[10px] text-blue-600 dark:text-blue-300">
-            18. Folder (opt.)
+            20. Folder (opt.)
           </span>
           <span className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2 py-1 font-mono text-[10px] text-blue-600 dark:text-blue-300">
-            19. Tags (opt.)
+            21. Tags (opt.)
           </span>
         </div>
       </div>

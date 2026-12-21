@@ -187,7 +187,7 @@ export const ExcelExportPanel: React.FC<ExcelExportPanelProps> = ({
                 <code className="font-mono">YYYY-MM-DD</code>, times as{' '}
                 <code className="font-mono">HH:MM</code> (24h), and{' '}
                 <code className="font-mono">Routed?</code> set to <code className="font-mono">No</code>.
-                Finished habits log immediately.
+                Every habit log exports immediately as its own row with Start/End Date &amp; Time.
               </p>
             </div>
           </div>
@@ -338,16 +338,16 @@ export const ExcelExportPanel: React.FC<ExcelExportPanelProps> = ({
               className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-white/[0.08] dark:bg-[#111318] dark:text-slate-100"
             >
               <option value="full">
-                24 Columns (Exact Order: Tags → Priority → Start/End → Plan/Actual → Habit → Delay → Due/Done → Routed → Yr/Mo)
+                26 Columns (Priority → Start Date → Start Time → End Date → End Time → Planned → Actual → ...)
               </option>
               <option value="extended19">
-                19 Columns (Exact 17 A–Q + Folder &amp; Tags in R–S)
+                21 Columns (Core 19 A–S + Folder &amp; Tags in T–U)
               </option>
               <option value="strict17_with_meta_notes">
-                Strict 17 Columns A–Q (append Folder &amp; Tags into Action / Notes)
+                Compact 19 Columns A–S (append Folder &amp; Tags into Action / Notes)
               </option>
               <option value="strict17">
-                Strict 17 Columns A–Q only (exact Google Sheet Row-5 paste)
+                Compact 19 Columns A–S only (Priority → Start Date/Time → End Date/Time)
               </option>
             </select>
           </div>
@@ -410,7 +410,9 @@ export const ExcelExportPanel: React.FC<ExcelExportPanelProps> = ({
                           const isMono =
                             hdr === 'Record ID' ||
                             hdr === 'Date' ||
+                            hdr === 'Start Date' ||
                             hdr === 'Start Time' ||
+                            hdr === 'End Date' ||
                             hdr === 'End Time' ||
                             hdr === 'Planned Duration (Min)' ||
                             hdr === 'Actual Duration (Min)' ||
